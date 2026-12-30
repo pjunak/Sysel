@@ -1,0 +1,335 @@
+//! Reads a folder on this computer.
+//!
+//! Files that cannot be read, for example because another program has locked
+//! them, are left out and listed in the report. Links are not followed.
+
+use std::fs::{self, File, Metadata};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use jiff::Timestamp;
+
+use crate::cancel::CancelToken;
+use crate::progress::{OnProgress, Progress};
+use crate::report::{REPORT_NAME, REPORT_VERSION, Report};
+use crate::{Error, Result};
+
+/// Writes everything in `root` except `exclude` to `output` as a tar archive.
+pub(super) fn write_tar(
+    root: &Path,
+    exclude: &[String],
+    output: &mut dyn Write,
+    cancel: &CancelToken,
+    progress: OnProgress<'_>,
+) -> Result<Report> {
+    // On Windows this also turns the path into the form that has no length limit.
+    let root =
+        fs::canonicalize(root).map_err(|e| Error::Source(format!("{}: {e}", root.display())))?;
+    fs::read_dir(&root).map_err(|e| Error::Source(format!("{}: {e}", root.display())))?;
+
+    progress(Progress::Starting);
+    let mut walk = Walk {
+        root,
+        exclude: exclude.iter().map(PathBuf::from).collect(),
+        tar: tar::Builder::new(Counter {
+            output,
+            progress,
+            bytes: 0,
+        }),
+        cancel,
+        report: Report {
+            version: REPORT_VERSION,
+            ..Report::default()
+        },
+    };
+    walk.add_folder(Path::new(""))?;
+    walk.finish()
+}
+
+struct Walk<'a> {
+    root: PathBuf,
+    exclude: Vec<PathBuf>,
+    tar: tar::Builder<Counter<'a>>,
+    cancel: &'a CancelToken,
+    report: Report,
+}
+
+impl Walk<'_> {
+    /// Adds the contents of a folder. `relative` is empty for the top folder.
+    fn add_folder(&mut self, relative: &Path) -> Result<()> {
+        let listing = fs::read_dir(self.root.join(relative)).and_then(Iterator::collect);
+        let mut entries: Vec<fs::DirEntry> = match listing {
+            Ok(entries) => entries,
+            Err(error) => {
+                self.skip(relative, &error);
+                return Ok(());
+            }
+        };
+        entries.sort_by_key(fs::DirEntry::file_name);
+
+        for entry in entries {
+            self.cancel.check()?;
+            let path = relative.join(entry.file_name());
+            if !self.exclude.contains(&path) {
+                self.add_entry(&entry, &path)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn add_entry(&mut self, entry: &fs::DirEntry, path: &Path) -> Result<()> {
+        // The report has to be able to name every file exactly.
+        if path.to_str().is_none() {
+            self.report
+                .skip(path.display().to_string(), "its name is not valid text");
+            return Ok(());
+        }
+        // This describes a link itself, not what it points to.
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                self.skip(path, &error);
+                return Ok(());
+            }
+        };
+        if metadata.is_symlink() {
+            self.report.skip(slashed(path), "links are not followed");
+            Ok(())
+        } else if metadata.is_dir() {
+            self.append(path, &metadata, io::empty())?;
+            self.add_folder(path)
+        } else if metadata.is_file() {
+            self.add_file(path)
+        } else {
+            Ok(()) // Sockets, pipes and devices have no contents to save.
+        }
+    }
+
+    fn add_file(&mut self, path: &Path) -> Result<()> {
+        if path == Path::new(REPORT_NAME) {
+            self.report
+                .skip(slashed(path), "Sysel uses this name itself");
+            return Ok(());
+        }
+        let opened = File::open(self.root.join(path)).and_then(|file| {
+            let metadata = file.metadata()?;
+            Ok((file, metadata))
+        });
+        match opened {
+            Ok((file, metadata)) if metadata.is_file() => {
+                let size = metadata.len();
+                self.append(path, &metadata, ExactReader::new(file, size))?;
+                self.report.files += 1;
+            }
+            Ok(_) => {} // Replaced by something else a moment ago.
+            Err(error) => self.skip(path, &error),
+        }
+        Ok(())
+    }
+
+    fn append(&mut self, path: &Path, metadata: &Metadata, data: impl Read) -> Result<()> {
+        let mut header = tar::Header::new_gnu();
+        header.set_metadata(metadata);
+        if metadata.is_dir() {
+            header.set_size(0);
+        }
+        self.tar
+            .append_data(&mut header, path, data)
+            .map_err(|error| match error.downcast::<ReadFailed>() {
+                Ok(failed) => {
+                    Error::Incomplete(format!("{} changed or failed: {failed}", slashed(path)))
+                }
+                Err(source) => cannot_write(source),
+            })
+    }
+
+    /// Records something that could not be read. What vanished is not missed.
+    fn skip(&mut self, path: &Path, error: &io::Error) {
+        if error.kind() != io::ErrorKind::NotFound {
+            let path = if path == Path::new("") {
+                ".".to_owned()
+            } else {
+                slashed(path)
+            };
+            self.report.skip(path, error.to_string());
+        }
+    }
+
+    fn finish(mut self) -> Result<Report> {
+        let data = serde_json::to_vec(&self.report)
+            .map_err(|e| Error::Source(format!("cannot write the report: {e}")))?;
+        let mut header = tar::Header::new_gnu();
+        header.set_size(data.len() as u64);
+        header.set_mode(0o600);
+        header.set_mtime(Timestamp::now().as_second().try_into().unwrap_or(0));
+        self.tar
+            .append_data(&mut header, REPORT_NAME, data.as_slice())
+            .and_then(|()| self.tar.finish())
+            .map_err(cannot_write)?;
+        Ok(self.report)
+    }
+}
+
+fn cannot_write(source: io::Error) -> Error {
+    Error::Io {
+        action: "cannot write the archive".into(),
+        source,
+    }
+}
+
+/// The path as it is stored in the archive, on every system.
+fn slashed(path: &Path) -> String {
+    path.components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Marks an error as coming from the file, not from the archive.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct ReadFailed(String);
+
+/// Reads as many bytes as the archive was told to expect.
+///
+/// A file that grows is cut at the size it had. One that shrinks would corrupt
+/// the archive, so it is an error.
+struct ExactReader {
+    file: File,
+    remaining: u64,
+}
+
+impl ExactReader {
+    fn new(file: File, size: u64) -> Self {
+        Self {
+            file,
+            remaining: size,
+        }
+    }
+}
+
+impl Read for ExactReader {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.remaining == 0 || buffer.is_empty() {
+            return Ok(0);
+        }
+        let read = match (&mut self.file).take(self.remaining).read(buffer) {
+            Ok(0) => return Err(io::Error::other(ReadFailed("it became shorter".into()))),
+            Ok(read) => read,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
+            Err(e) => return Err(io::Error::other(ReadFailed(e.to_string()))),
+        };
+        self.remaining -= read as u64;
+        Ok(read)
+    }
+}
+
+/// Passes data on and reports how much there has been.
+struct Counter<'a> {
+    output: &'a mut dyn Write,
+    progress: OnProgress<'a>,
+    bytes: u64,
+}
+
+impl Write for Counter<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let written = self.output.write(data)?;
+        self.bytes += written as u64;
+        (self.progress)(Progress::Copying { bytes: self.bytes });
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.output.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inspect::{Ignore, copy_and_check};
+
+    fn pack(root: &Path, exclude: &[&str]) -> (Vec<u8>, Report) {
+        let exclude: Vec<_> = exclude.iter().map(|&path| path.to_owned()).collect();
+        let mut tar = Vec::new();
+        let report = write_tar(root, &exclude, &mut tar, &CancelToken::new(), &mut |_| {}).unwrap();
+        (tar, report)
+    }
+
+    fn names(tar: &[u8]) -> Vec<String> {
+        tar::Archive::new(tar)
+            .entries()
+            .unwrap()
+            .map(|entry| String::from_utf8(entry.unwrap().path_bytes().into_owned()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn everything_but_the_exclusions_is_packed() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("sub/cache")).unwrap();
+        fs::write(root.path().join("žluťoučký kůň.txt"), "a").unwrap();
+        fs::write(root.path().join("sub/b.txt"), "b").unwrap();
+        fs::write(root.path().join("sub/cache/c.txt"), "c").unwrap();
+
+        let (tar, report) = pack(root.path(), &["sub/cache"]);
+        assert_eq!(
+            names(&tar),
+            ["sub", "sub/b.txt", "žluťoučký kůň.txt", REPORT_NAME]
+        );
+        assert_eq!(report.files, 2);
+
+        // It passes the same check as an archive from a server.
+        let checked = copy_and_check(
+            &mut tar.as_slice(),
+            &mut io::sink(),
+            &mut Ignore,
+            &CancelToken::new(),
+            &mut |_| {},
+        );
+        assert_eq!(checked.unwrap(), report);
+    }
+
+    #[test]
+    fn very_long_paths_are_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = "a-rather-long-folder-name/".repeat(12);
+        // As in the program itself, this form has no length limit on Windows.
+        let base = fs::canonicalize(root.path()).unwrap();
+        let folder: PathBuf = Path::new(&folder).components().collect();
+        fs::create_dir_all(base.join(&folder)).unwrap();
+        fs::write(base.join(&folder).join("file.txt"), "x").unwrap();
+        let (tar, _) = pack(root.path(), &[]);
+        assert!(names(&tar).iter().any(|name| name.ends_with("file.txt")));
+    }
+
+    #[test]
+    fn a_missing_folder_is_an_error() {
+        let result = write_tar(
+            Path::new("/no/such/folder"),
+            &[],
+            &mut io::sink(),
+            &CancelToken::new(),
+            &mut |_| {},
+        );
+        assert!(matches!(result, Err(Error::Source(_))));
+    }
+
+    #[test]
+    fn a_file_that_shrinks_stops_the_backup() {
+        let file = tempfile::tempfile().unwrap();
+        let error = ExactReader::new(file, 10).read(&mut [0; 10]).unwrap_err();
+        assert!(error.downcast::<ReadFailed>().is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_reported_and_not_followed() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("real"), "x").unwrap();
+        std::os::unix::fs::symlink("/", root.path().join("link")).unwrap();
+        let (_, report) = pack(root.path(), &[]);
+        assert_eq!(report.files, 1);
+        assert_eq!(report.skipped[0].path, "link");
+    }
+}

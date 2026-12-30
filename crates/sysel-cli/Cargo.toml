@@ -1,0 +1,23 @@
+[package]
+name = "sysel-cli"
+description = "Command line for Sysel: run, check and restore backups without the app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "sysel"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+jiff.workspace = true
+rpassword.workspace = true
+sysel-core.workspace = true
+
+[lints]
+workspace = true

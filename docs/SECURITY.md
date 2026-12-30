@@ -1,0 +1,71 @@
+# Security
+
+Sysel handles copies of everything that matters to its user. This page says what
+it is meant to protect against, how, and where that ends.
+
+## What it protects against
+
+| Threat | Protection |
+|---|---|
+| Someone gets the backup disk or a cloud copy | Archives are encrypted. Names, sizes, times and file counts are visible, but no contents or file names. |
+| Someone gets this computer | The recovery key is not on it, so existing encrypted backups stay closed. |
+| Someone pretends to be the server | `ssh` accepts only a server whose identity the user has confirmed. Sysel never does this for the user. |
+| The transfer breaks, the disk fails | Every archive is checked for completeness and read back before it counts. |
+| A harmful archive or server | Restoring writes only inside a new folder, never replaces a file, never writes through a link, and refuses paths that lead elsewhere. |
+| Other users of the server | They cannot see what is backed up. Temporary snapshots are in a folder that only the owner can open. |
+
+## What it does not protect against
+
+- **Losing the recovery key.** There is no way back in. Keep two copies, one of
+  them on paper.
+- **Malware on this computer.** It can delete backups on any disk it can reach,
+  and read files that are not encrypted. Keep one copy that is usually
+  disconnected, or in a service that keeps deleted files for a while.
+- **Forged backups.** Anyone with the public key, which is in the settings, can
+  make an archive that opens with the recovery key. Encryption hides contents, it
+  does not prove who wrote them. The checksum finds damage, not deliberate change.
+- **A server that has been taken over.** It can send false data. Older backups
+  are the remedy.
+- **Reading back from memory.** The check after writing may be served from the
+  system's cache and not from the disk itself. `sysel verify` at a later time is
+  the stronger test.
+
+## Keys
+
+`sysel key new` creates an [age](https://age-encryption.org) key pair of the
+hybrid post-quantum type. The private half, the recovery key, is shown once and
+not stored. The settings contain the public half, which can only encrypt.
+
+Restoring asks for the recovery key without showing it, or reads it from a file.
+It cannot be given on the command line, which other programs can read and shells
+remember.
+
+Encryption comes from the `age` crate, which its authors still call beta. The
+format itself is stable, and archives also open with the original `age` program.
+
+## SSH
+
+Sysel neither asks for nor stores SSH passwords and keys. It runs `ssh` with
+password prompts, forwarding and trust on first use turned off.
+
+The account it uses can do on the server whatever that account is allowed to do.
+A separate account that can only read the folder is better than an administrator.
+
+A job's `before` command is run by the server's shell exactly as written. Whoever
+can change the settings file can run commands on the server. The command is stored
+as plain text, so it must not contain a password.
+
+## In the code
+
+- `unsafe` is forbidden in this repository. The libraries for compression and
+  cryptography do use it.
+- Data from outside is not trusted: tar entries, the report, manifests and
+  messages from the server are checked or cleaned before use.
+- Errors, `Debug` output and logs never contain the recovery key.
+- CI checks dependencies for known vulnerabilities and the repository for secrets.
+
+## Reporting a problem
+
+Please use "Report a vulnerability" on the repository's Security page, not a
+public issue. This is one person's spare-time project, so please allow some time
+for an answer.

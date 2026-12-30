@@ -1,0 +1,27 @@
+[package]
+name = "sysel-core"
+description = "Backup engine of Sysel: fetch, encrypt, check, keep and restore"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+age.workspace = true
+base64.workspace = true
+hex.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+zstd.workspace = true
+
+[lints]
+workspace = true

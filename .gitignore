@@ -1,0 +1,22 @@
+# Rust
+/target/
+*.profraw
+
+# Backups, keys and settings must never be committed
+*.age
+*.key
+*.partial
+*.tar
+*.tar.zst
+/config.toml
+
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+Desktop.ini
+Thumbs.db
+
+# Local AI-tool state; shared guidance lives in AGENTS.md
+.claude/
+.cursor/

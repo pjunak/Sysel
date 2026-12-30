@@ -1,0 +1,83 @@
+# Architecture
+
+```text
+crates/sysel-core/   the engine: a library without any interface
+crates/sysel-cli/    `sysel`, a thin command line around it
+```
+
+The tray app will be a third crate that uses the same engine. Anything that both
+need belongs in `sysel-core`.
+
+## One backup, step by step
+
+```text
+source ──tar──▶ check ──▶ zstd ──▶ age ──▶ SHA-256 ──▶ NAME.partial
+                                                            │
+                 delete old backups ◀── rename ◀── read back and compare
+```
+
+1. `job.rs` picks the source, destination and key.
+2. `archive/write.rs` locks the destination, deletes leftovers of a crash and
+   opens `NAME.partial`.
+3. `source/` writes a tar stream into it. All data passes through in small
+   blocks, so memory use does not depend on the size of the backup.
+4. The file is read back and its checksum compared.
+5. The manifest is written and the file gets its final name.
+6. `archive::prune` deletes the backups that `retention.rs` does not keep.
+
+If any of the first five steps fails, the partial file is deleted and step 6 does
+not happen.
+
+## Modules of `sysel-core`
+
+| Module | Responsibility |
+|---|---|
+| `config` | Settings file: reading, checking, saving |
+| `schedule` | When the next run is due. Pure calculation |
+| `retention` | Which backups to keep. Pure calculation |
+| `job` | One run from start to finish |
+| `source` | Turns a folder into a tar stream: `local`, or `server` with `agent.py` |
+| `inspect` | Checks a tar stream while copying it |
+| `archive` | Archive files: names, manifests, writing, checking, restoring |
+| `crypto` | Keys and encryption |
+| `history` | Log of past runs |
+| `report` | What the source says about its files |
+
+## Decisions
+
+**The system's `ssh`, not an SSH library.** It is maintained by others, already
+knows the user's keys and hosts, and keeps private keys out of Sysel. It is part
+of Windows 10 and later.
+
+**A Python script on the server.** Reading live SQLite databases safely needs a
+program next to them. Python is on almost every server and its standard library
+has all that is needed. `agent.py` is sent through standard input for each run,
+so there is nothing to install, update or clean up. The settings travel inside
+it, not on the command line, where other users of the server could read them.
+
+**Full copies, not increments.** Each backup is one file that depends on no
+other. The price is disk space.
+
+**A report as the last entry.** The end of a `tar` stream does not prove that it
+is complete. A connection can break between two files. The report can only be
+written by a source that reached the end, and its file count must match what
+arrived.
+
+**Files that cannot be read do not stop a backup.** One locked file should not
+cost all the others. They are counted and named, and the interface must show
+them. A folder without a single readable file is an error, since it usually
+means that a drive is missing.
+
+**Retention counts backups, not age.** If backups fail for two months, the last
+good ones are still there.
+
+**The settings hold the public key only.** See [SECURITY.md](SECURITY.md).
+
+## Adding things
+
+- **A new kind of source** is a variant of `config::Source` and a module in
+  `source/`. It must end its stream with a `Report` and turn all its failures
+  into errors.
+- **A change to the report, the manifest or the settings** that older versions
+  would misread needs a new version number, and code that still reads the old one.
+  People must be able to open their old backups.

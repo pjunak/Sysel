@@ -1,0 +1,51 @@
+[workspace]
+members = ["crates/sysel-core", "crates/sysel-cli"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+authors = ["Petr Junák"]
+repository = "https://github.com/pjunak/sysel"
+
+[workspace.dependencies]
+sysel-core = { path = "crates/sysel-core" }
+
+# No default features: that leaves out support for age's older key types, which
+# Sysel never creates.
+age = { version = "0.13.0", default-features = false }
+base64 = "0.23.1"
+clap = { version = "4.6.10", features = ["derive"] }
+hex = "0.4.3"
+jiff = { version = "1.1.1", features = ["serde"] }
+rpassword = "8.0.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.158"
+sha2 = "0.11.3"
+# No extended attributes: they do not travel between Linux and Windows.
+tar = { version = "0.4.47", default-features = false }
+tempfile = "3.27.0"
+thiserror = "2.0.27"
+toml = "1.2.3"
+zstd = { version = "0.14.6", default-features = false }
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+dbg_macro = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = "symbols"

@@ -1,0 +1,52 @@
+# Sysel
+
+Small backup tool: a Rust engine, a command line and, later, a Windows tray app.
+A personal project that other people may use. It holds copies of private data, so
+keep that safe first, then favour simple, clear code.
+
+## Read by task
+
+| Task | Read |
+|---|---|
+| Product, settings, commands | [README](README.md) |
+| Any change to the engine | [Architecture](docs/ARCHITECTURE.md) |
+| Encryption, SSH, restoring, anything from outside | [Security](docs/SECURITY.md) |
+| Names, manifest, report, archive layers | [File format](docs/FORMAT.md) |
+
+## Invariants
+
+- Never delete or replace a good backup before a newer one is complete and checked.
+- An archive with its final name is complete. Anything unfinished ends in
+  `.partial` and is removed.
+- Never write an unencrypted archive for a job that asks for encryption.
+- The recovery key is never stored, logged or put into an error or command line.
+- Never accept an SSH host key, or switch off a check, on the user's behalf.
+- What could not be backed up is always reported.
+- Old backups must stay readable. Change a format only with a new version number.
+- Nothing about one person's setup belongs in the code.
+
+## Conventions
+
+- `sysel-core` has no interface and prints nothing.
+- Return errors. `unwrap`, `expect` and `panic!` are for tests only.
+- Write error messages for the user: what happened, and what to do.
+- Every public item has a doc comment. Comments explain why, not what.
+- `agent.py` runs on other people's servers: Python 3.7, standard library only,
+  and it never changes the folder that it reads.
+- Add a dependency only if it clearly beats a few lines of code.
+- Name tests after the behaviour they check.
+
+## Checks
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo deny check
+```
+
+CI runs them on Linux and Windows. The tests in `crates/sysel-core/tests/` run the
+real `agent.py` and need `python3`; they do not run on Windows.
+
+Never commit backups, keys or settings. Commit after the checks pass. Push,
+release or run a backup against a real server only with the owner's approval.

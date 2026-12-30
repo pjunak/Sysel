@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Sent to Linux servers as it is, so it must have Unix line endings.
+*.py text eol=lf
