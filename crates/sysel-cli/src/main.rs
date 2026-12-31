@@ -50,6 +50,16 @@ enum Command {
         /// Id of the backup in the settings.
         job: String,
     },
+    /// Never delete a backup automatically.
+    Pin {
+        /// The archive.
+        archive: PathBuf,
+    },
+    /// Let a pinned backup be deleted again when its time comes.
+    Unpin {
+        /// The archive.
+        archive: PathBuf,
+    },
     /// Check that an archive is undamaged.
     Verify {
         /// The archive.
@@ -175,6 +185,8 @@ fn execute(cli: &Cli) -> Result<()> {
         }
         Command::Run { job, rehearse } => run(cli, job, *rehearse, &cancel),
         Command::List { job } => list(cli, job),
+        Command::Pin { archive } => archive::set_pinned(archive, true),
+        Command::Unpin { archive } => archive::set_pinned(archive, false),
         Command::Verify { archive, full, key } => {
             let key = if *full {
                 key.read_for(archive, cli)?

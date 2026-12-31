@@ -2,6 +2,9 @@
 //!
 //! One JSON object per line. Adding a line cannot damage the ones before it, and
 //! a line that was cut off by a power cut is simply ignored.
+//!
+//! The log names files that could not be read. An encrypted archive hides its own
+//! list of those, so without the log nobody could look them up.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -12,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::Id;
 use crate::job::Outcome;
+use crate::report::Note;
 use crate::{Error, Result};
 
 /// One run of one job.
@@ -40,8 +44,17 @@ pub enum RunResult {
         size: u64,
         /// Number of files in it.
         files: u64,
+        /// How many of them are database snapshots.
+        #[serde(default)]
+        databases: u64,
         /// Number of files and folders that could not be read.
         skipped: u64,
+        /// The first of those.
+        #[serde(default)]
+        skipped_files: Vec<Note>,
+        /// The first files that were saved, but not as well as they should be.
+        #[serde(default)]
+        warnings: Vec<Note>,
     },
     /// There is no new backup.
     Failed {
@@ -59,7 +72,10 @@ impl From<&Result<Outcome>> for RunResult {
                 archive: backup.path.clone(),
                 size: backup.manifest.size,
                 files: report.files,
+                databases: report.databases,
                 skipped: report.skipped_total,
+                skipped_files: first(&report.skipped),
+                warnings: first(&report.warnings),
             },
             Err(Error::Cancelled) => Self::Stopped,
             Err(error) => Self::Failed {
@@ -67,6 +83,12 @@ impl From<&Result<Outcome>> for RunResult {
             },
         }
     }
+}
+
+/// The same files are often unreadable every day, so the log keeps only a few.
+fn first(notes: &[Note]) -> Vec<Note> {
+    const MAX_NOTES: usize = 20;
+    notes.iter().take(MAX_NOTES).cloned().collect()
 }
 
 /// The log file.
@@ -144,6 +166,25 @@ mod tests {
                 reason: "line\nbreak".into(),
             },
         }
+    }
+
+    #[test]
+    fn lines_from_before_there_were_details_are_still_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("history.jsonl");
+        let line = r#"{"job":"apps","started":"2026-12-30T19:00:00Z",
+            "finished":"2026-12-30T19:03:00Z","result":"done","archive":"a.tar.zst",
+            "size":1,"files":2,"skipped":3}"#;
+        fs::write(&path, line.replace('\n', "")).unwrap();
+        let records = History::at(&path).read().unwrap();
+        assert!(matches!(
+            records[0].result,
+            RunResult::Done {
+                skipped: 3,
+                databases: 0,
+                ..
+            }
+        ));
     }
 
     #[test]

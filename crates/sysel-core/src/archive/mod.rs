@@ -127,6 +127,23 @@ pub fn list(folder: &Path, job: &Id) -> Result<Listing> {
     Ok(listing)
 }
 
+/// Protects a backup from being deleted automatically, or stops protecting it.
+///
+/// # Errors
+///
+/// Fails if `archive` has no manifest or the manifest cannot be changed.
+pub fn set_pinned(archive: &Path, pinned: bool) -> Result<()> {
+    let Some(mut manifest) = read_manifest(archive) else {
+        return Err(Error::io(
+            "there is no finished backup called",
+            archive,
+            std::io::ErrorKind::NotFound.into(),
+        ));
+    };
+    manifest.pinned = pinned;
+    write_manifest(archive, &manifest)
+}
+
 /// Deletes the backups of `job` that `retention` does not keep.
 ///
 /// It touches only archives whose name and manifest both show that Sysel made
@@ -143,7 +160,9 @@ pub(crate) fn prune(
 
     let mut deleted = Vec::new();
     for backup in backups {
-        if backup.manifest.pinned || kept.contains(&backup.created) {
+        // Ask again: the user may have pinned it a moment ago.
+        let pinned = || read_manifest(&backup.path).is_none_or(|manifest| manifest.pinned);
+        if kept.contains(&backup.created) || pinned() {
             continue;
         }
         // The archive goes first: a manifest on its own is harmless, but an
@@ -291,6 +310,19 @@ mod tests {
             assert!(path.exists(), "{} is gone", path.display());
         }
         assert_eq!(list(folder, &job).unwrap().unknown, [unknown]);
+    }
+
+    #[test]
+    fn a_backup_can_be_pinned_and_released() {
+        let folder = tempfile::tempdir().unwrap();
+        let job = id("apps");
+        let path = fake(folder.path(), &job, "2026-01-01T19:00:00Z", false);
+        for pinned in [true, false] {
+            set_pinned(&path, pinned).unwrap();
+            let backups = list(folder.path(), &job).unwrap().backups;
+            assert_eq!(backups[0].manifest.pinned, pinned);
+        }
+        assert!(set_pinned(&folder.path().join("other"), true).is_err());
     }
 
     #[test]
