@@ -37,7 +37,7 @@ not happen.
 | `schedule` | When the next run is due. Pure calculation |
 | `retention` | Which backups to keep. Pure calculation |
 | `job` | One run from start to finish |
-| `source` | Turns a folder into a tar stream, or adds up its sizes: `local`, or `server` with `agent.py` |
+| `source` | Turns a folder into a tar stream, or adds up its sizes: `local`, or `server` with `agent.py`. `connect` gets to know a new server |
 | `inspect` | Checks a tar stream while copying it |
 | `archive` | Archive files: names, manifests, locked keys, pinning, writing, checking, restoring |
 | `crypto` | Keys, the password and encryption |

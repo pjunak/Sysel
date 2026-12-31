@@ -8,8 +8,8 @@ result, checks it, and keeps a sensible number of old copies.
 It is made for its author's own setup, but nothing about that setup is built in.
 If yours is similar, you are welcome to it.
 
-> **Status: early.** The engine, its command line and the Windows app in the tray
-> work. The setup helper and updates come next.
+> **Status: early.** The engine, its command line and the Windows app work. There
+> is no installer yet, so you have to build it yourself.
 
 ## What it does
 
@@ -31,15 +31,33 @@ not terabytes. For more than that, use [restic](https://restic.net) or
 
 ## Try it
 
-You need [Rust](https://rustup.rs). The right version installs itself.
+You need [Rust](https://rustup.rs), whose right version installs itself, and for
+the app also [Node.js](https://nodejs.org).
+
+### On Windows, with the app
 
 ```sh
+cd crates/sysel-app/ui
+npm ci
+npm run build
+cd ../../..
 cargo build --release
+target/release/sysel-app
+```
+
+It leads you to the first backup: what to save, how to reach your server, where to
+put the backups, and the password that opens them. Save that password in a password
+manager and on paper. **Without it, nobody can open the encrypted backups.** After
+that, Sysel lives in the tray.
+
+### On the command line
+
+```sh
+cargo build --release --package sysel-cli
 target/release/sysel key new
 ```
 
-It asks for a password. Save that in a password manager and on paper. **Without it,
-nobody can open the encrypted backups.** Then write a settings file, by default
+It asks for a password. Then write a settings file, by default
 `%APPDATA%\Sysel\config.toml` on Windows and `~/.config/sysel/config.toml`
 elsewhere:
 

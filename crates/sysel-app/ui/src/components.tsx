@@ -9,8 +9,15 @@ import {
   useState,
 } from 'react';
 
-import { type Note, type Retention, type Schedule, type Step, api } from './api.ts';
-import { count, step as stepText } from './format.ts';
+import {
+  type Note,
+  type Retention,
+  type Schedule,
+  type Sizes,
+  type Step,
+  api,
+} from './api.ts';
+import { count, size, step as stepText } from './format.ts';
 import { useAction } from './hooks.ts';
 
 export function Logo() {
@@ -342,6 +349,103 @@ export function Notes(props: { title: string; notes: Note[]; total?: number }) {
         ))}
         {hidden > 0 && <li className="muted">and {count(hidden, 'more', 'more')}</li>}
       </ul>
+    </div>
+  );
+}
+
+/** Folders with their sizes. With `onExclude`, each can be left out. */
+export function SizeTable(props: {
+  sizes: Sizes;
+  excluded?: string[];
+  onExclude?: (excluded: string[]) => void;
+}) {
+  const { sizes, excluded = [], onExclude } = props;
+  const loose = {
+    bytes: sizes.bytes - sum(sizes.folders, 'bytes'),
+    files: sizes.files - sum(sizes.folders, 'files'),
+  };
+  const folders = sizes.folders.toSorted((a, b) => b.bytes - a.bytes);
+  const left = folders.filter((folder) => excluded.includes(folder.name));
+  const include = (name: string, included: boolean) =>
+    onExclude?.(included ? excluded.filter((other) => other !== name) : [...excluded, name]);
+  return (
+    <div>
+      <table>
+        <thead>
+          <tr>
+            <th>Folder</th>
+            <th className="number">Files</th>
+            <th className="number">Size</th>
+          </tr>
+        </thead>
+        <tbody>
+          {folders.map(({ name, files, bytes }) => (
+            <tr key={name} className={excluded.includes(name) ? 'muted' : undefined}>
+              <td>
+                {onExclude ? (
+                  <Check
+                    label={name}
+                    checked={!excluded.includes(name)}
+                    onChange={(included) => include(name, included)}
+                  />
+                ) : (
+                  name
+                )}
+              </td>
+              <td className="number">{files.toLocaleString('en')}</td>
+              <td className="number">{size(bytes)}</td>
+            </tr>
+          ))}
+          {loose.files > 0 && (
+            <tr>
+              <td className="muted">Files next to the folders</td>
+              <td className="number">{loose.files.toLocaleString('en')}</td>
+              <td className="number">{size(loose.bytes)}</td>
+            </tr>
+          )}
+          <tr className="strong">
+            <td>Together</td>
+            <td className="number">
+              {(sizes.files - sum(left, 'files')).toLocaleString('en')}
+            </td>
+            <td className="number">{size(sizes.bytes - sum(left, 'bytes'))}</td>
+          </tr>
+        </tbody>
+      </table>
+      {sizes.unreadable > 0 && (
+        <p className="bad">
+          {count(sizes.unreadable, 'folder')} could not be opened, so the real size is larger.
+        </p>
+      )}
+      <p className="muted">Before compression. New folders are included automatically.</p>
+    </div>
+  );
+}
+
+function sum(folders: Sizes['folders'], what: 'bytes' | 'files'): number {
+  return folders.reduce((sum, folder) => sum + folder[what], 0);
+}
+
+/** Something to copy, such as a command. */
+export function Code({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const { error, run } = useAction();
+  return (
+    <div className="stack">
+      <div className="row top">
+        <code className="grow">{text}</code>
+        <Button
+          onClick={() =>
+            run(async () => {
+              await navigator.clipboard.writeText(text);
+              setCopied(true);
+            })
+          }
+        >
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+      </div>
+      <Problem text={error} />
     </div>
   );
 }

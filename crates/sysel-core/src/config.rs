@@ -104,6 +104,17 @@ pub struct Server {
     pub key_file: Option<PathBuf>,
 }
 
+impl Server {
+    /// Checks what can be checked without connecting.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Config`] if the address is not one.
+    pub fn validate(&self) -> Result<()> {
+        check_address(&self.address)
+    }
+}
+
 /// One backup: where from, where to and how.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -297,7 +308,7 @@ impl Config {
         all_different("server", self.servers.iter().map(|server| &server.id))?;
         all_different("backup", self.jobs.iter().map(|job| &job.id))?;
         for server in &self.servers {
-            check_address(&server.address)?;
+            server.validate()?;
         }
         for job in &self.jobs {
             self.validate_job(job)

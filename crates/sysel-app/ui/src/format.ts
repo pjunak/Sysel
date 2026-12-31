@@ -119,6 +119,17 @@ export function newId(name: string, taken: string[]): string {
   return id;
 }
 
+/** Why a new password cannot be used yet. Counts like the app, not like `length`. */
+export function passwordProblem(
+  password: string,
+  repeated: string,
+  shortest: number,
+): string | undefined {
+  if ([...password].length < shortest) return `Use at least ${shortest} characters.`;
+  if (password !== repeated) return 'The two passwords are not the same.';
+  return undefined;
+}
+
 /** One path per line, the way people type them on Windows. */
 export function lines(text: string): string[] {
   return text

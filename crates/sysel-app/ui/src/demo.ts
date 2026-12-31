@@ -7,6 +7,7 @@ import type { Job, RunRecord, Settings, Status } from './api.ts';
 
 const settings: Settings = {
   hasPassword: true,
+  minPassword: 15,
   startsWithWindows: true,
   config: {
     version: 1,
@@ -52,6 +53,7 @@ const asleep: Status = {
   canSkip: true,
 };
 let status = asleep;
+let trusted = false;
 
 function history(): RunRecord[] {
   const records: RunRecord[] = [];
@@ -140,6 +142,34 @@ const answers: Record<string, (args: any) => unknown> = {
   remove_job: ({ id }) => {
     settings.config.jobs = settings.config.jobs.filter((job) => job.id !== id);
   },
+  save_server: ({ server }) => {
+    const { servers } = settings.config;
+    const index = servers.findIndex((other) => other.id === server.id);
+    servers.splice(index < 0 ? servers.length : index, 1, server);
+  },
+  remove_server: ({ id }) => {
+    settings.config.servers = settings.config.servers.filter((server) => server.id !== id);
+  },
+  connect: () =>
+    trusted
+      ? { kind: 'ready' }
+      : {
+          kind: 'stranger',
+          key: 'ssh-ed25519',
+          fingerprint: 'SHA256:made+up/for/the/demo+0123456789abcdefghijkl',
+        },
+  trust: () => {
+    trusted = true;
+  },
+  ssh_key: () => ({
+    file: 'C:\\Users\\me\\AppData\\Roaming\\Sysel\\ssh_key',
+    line: 'restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMadeUpForTheDemo sysel',
+  }),
+  create_password: () => {
+    settings.config.public_key = 'age1pq1demo';
+    settings.hasPassword = true;
+  },
+  import_settings: () => false,
   measure: () => ({
     bytes: 3_050_000_000,
     files: 18_206,
@@ -173,7 +203,12 @@ const answers: Record<string, (args: any) => unknown> = {
   }),
 };
 
+/** Add `?new` to the address to see the first start. */
 export function startDemo() {
+  if (location.search === '?new') {
+    Object.assign(settings.config, { jobs: [], servers: [], public_key: undefined });
+    settings.hasPassword = false;
+  }
   mockIPC(
     async (command, args) => {
       await pause(150);

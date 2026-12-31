@@ -8,10 +8,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Serialize;
 use sysel_core::archive::{self, Restored};
-use sysel_core::config::{App, Id, Job, Source};
+use sysel_core::config::{App, Id, Job, Server, Source};
+use sysel_core::crypto::{MIN_PASSWORD_CHARS, RecoveryKey};
 use sysel_core::history::{History, Record};
 use sysel_core::secrecy::SecretString;
-use sysel_core::source::{self, Sizes, default_ssh};
+use sysel_core::source::{self, HostKey, Sizes, default_ssh};
 use sysel_core::{
     CancelToken, Config, Error, Note, Report, Result, Retention, Run, Schedule, disk,
 };
@@ -32,6 +33,8 @@ pub struct Backend {
     editing: Arc<Mutex<()>>,
     /// Stops the restore or trial that the user is waiting for.
     task: Arc<Mutex<CancelToken>>,
+    /// The identity that the user is comparing right now.
+    stranger: Arc<Mutex<Option<HostKey>>>,
 }
 
 type Answer<T> = std::result::Result<T, String>;
@@ -43,6 +46,7 @@ impl Backend {
             worker,
             editing: Arc::default(),
             task: Arc::default(),
+            stranger: Arc::default(),
         }
     }
 
@@ -83,6 +87,8 @@ async fn slowly<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'st
 pub struct Settings {
     config: Config,
     has_password: bool,
+    /// Fewest characters that a password can have.
+    min_password: usize,
     starts_with_windows: bool,
 }
 
@@ -92,6 +98,7 @@ pub fn settings(backend: State<'_, Backend>) -> Answer<Settings> {
     Ok(Settings {
         // The window has no use for the key itself.
         has_password: config.locked_key.take().is_some(),
+        min_password: MIN_PASSWORD_CHARS,
         config,
         starts_with_windows: system::starts_with_windows(),
     })
@@ -149,6 +156,209 @@ pub fn save_general(
 pub fn start_with_windows(start: bool) -> Answer<()> {
     let program = std::env::current_exe().map_err(|e| sentence(&e.to_string()))?;
     system::start_with_windows(start, &program).map_err(|e| sentence(&e.to_string()))
+}
+
+/// Adds a server, or changes the one with the same id.
+#[tauri::command]
+pub fn save_server(backend: State<'_, Backend>, server: Server) -> Answer<()> {
+    backend
+        .edit(|config| {
+            match config
+                .servers
+                .iter_mut()
+                .find(|other| other.id == server.id)
+            {
+                Some(other) => *other = server,
+                None => config.servers.push(server),
+            }
+            Ok(())
+        })
+        .map_err(|e| explain(&e))
+}
+
+/// Removes a server that no backup uses.
+#[tauri::command]
+pub fn remove_server(backend: State<'_, Backend>, id: Id) -> Answer<()> {
+    backend
+        .edit(|config| {
+            // Saving fails if a backup still refers to it.
+            config.servers.retain(|server| server.id != id);
+            Ok(())
+        })
+        .map_err(|e| explain(&e))
+}
+
+/// How a first attempt to connect ended, apart from ordinary errors.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Connection {
+    /// Backups will work.
+    Ready,
+    /// The user has to confirm that this is the right server.
+    Stranger {
+        /// Kind of key, such as `ssh-ed25519`.
+        key: String,
+        fingerprint: String,
+    },
+    /// The server does not accept the SSH key.
+    Refused,
+}
+
+#[tauri::command]
+pub async fn connect(backend: State<'_, Backend>, server: Server) -> Answer<Connection> {
+    let stranger = Arc::clone(&backend.stranger);
+    slowly(move || {
+        let (ssh, cancel) = (default_ssh(), CancelToken::new());
+        // The settings check this too, but `ssh` must not even start otherwise.
+        server.validate()?;
+        match source::check(&server, &ssh, &cancel) {
+            Ok(()) => Ok(Connection::Ready),
+            Err(Error::SignIn { .. }) => Ok(Connection::Refused),
+            Err(Error::HostKey { changed: false, .. }) => {
+                let key = source::host_key(&server, &ssh, &cancel)?;
+                let answer = Connection::Stranger {
+                    key: key.kind.clone(),
+                    fingerprint: key.fingerprint.clone(),
+                };
+                *stranger.lock().unwrap_or_else(PoisonError::into_inner) = Some(key);
+                Ok(answer)
+            }
+            Err(error) => Err(error),
+        }
+    })
+    .await
+}
+
+/// Remembers the server whose fingerprint the user has just confirmed.
+#[tauri::command]
+pub fn trust(backend: State<'_, Backend>, fingerprint: String) -> Answer<()> {
+    let key = backend
+        .stranger
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    // Exactly what was on the screen, and nothing that arrived since.
+    let key = key
+        .filter(|key| key.fingerprint == fingerprint)
+        .ok_or("The fingerprint has changed. Please connect again.")?;
+    source::known_hosts()
+        .and_then(|file| key.trust(&file))
+        .map_err(|e| explain(&e))
+}
+
+/// An SSH key that belongs to Sysel alone.
+#[derive(Serialize)]
+pub struct SshKey {
+    file: PathBuf,
+    /// The line for `authorized_keys` on the server.
+    line: String,
+}
+
+/// Creates the SSH key, or returns the one from before.
+#[tauri::command]
+pub async fn ssh_key(backend: State<'_, Backend>) -> Answer<SshKey> {
+    let file = backend.files.ssh_key();
+    slowly(move || {
+        let public = source::create_key(&file, &default_ssh())?;
+        // Sysel needs no terminal and no forwarding, so nobody else gets them.
+        let line = format!("restrict {public}");
+        Ok(SshKey { file, line })
+    })
+    .await
+}
+
+/// Creates the recovery key and locks it with the user's first password.
+#[tauri::command]
+pub async fn create_password(backend: State<'_, Backend>, password: String) -> Answer<()> {
+    let (backend, password) = (backend.inner().clone(), SecretString::from(password));
+    slowly(move || {
+        let key = RecoveryKey::generate();
+        let locked = key.lock(&password)?;
+        backend.edit(|config| {
+            // Replacing the key would shut the user out of all older backups.
+            if config.public_key.is_some() {
+                return Err(Error::Key("there is one already".into()));
+            }
+            config.public_key = Some(key.public_key());
+            config.locked_key = Some(locked);
+            Ok(())
+        })
+    })
+    .await
+}
+
+/// Opens the recovery key from the settings.
+fn unlock(config: &Config, password: &SecretString) -> Result<RecoveryKey> {
+    let locked = config
+        .locked_key
+        .as_ref()
+        .ok_or_else(|| Error::Key("it is not stored on this computer".into()))?;
+    let key = locked.unlock(password)?;
+    if config.public_key.as_ref() != Some(&key.public_key()) {
+        return Err(Error::Key(
+            "the password is right, but new backups use another key. Check public_key in the \
+             settings file"
+                .into(),
+        ));
+    }
+    Ok(key)
+}
+
+#[tauri::command]
+pub async fn check_password(backend: State<'_, Backend>, password: String) -> Answer<()> {
+    let (files, password) = (backend.files.clone(), SecretString::from(password));
+    slowly(move || unlock(&files.load_config()?, &password).map(drop)).await
+}
+
+/// Locks the same key with another password.
+#[tauri::command]
+pub async fn change_password(backend: State<'_, Backend>, old: String, new: String) -> Answer<()> {
+    let backend = backend.inner().clone();
+    let (old, new) = (SecretString::from(old), SecretString::from(new));
+    slowly(move || {
+        backend.edit(|config| {
+            config.locked_key = Some(unlock(config, &old)?.lock(&new)?);
+            Ok(())
+        })
+    })
+    .await
+}
+
+/// Starts with a settings file from another computer. Returns whether the user
+/// chose one.
+#[tauri::command]
+pub async fn import_settings(app: AppHandle, backend: State<'_, Backend>) -> Answer<bool> {
+    let backend = backend.inner().clone();
+    slowly(move || {
+        let chosen = app
+            .dialog()
+            .file()
+            .set_title("Choose a saved settings file")
+            .add_filter("Sysel settings", &["toml"])
+            .blocking_pick_file()
+            .and_then(|file| file.into_path().ok());
+        let Some(file) = chosen else {
+            return Ok(false);
+        };
+        let new = Config::load(&file)?;
+        backend.edit(|config| replace_settings(config, new))?;
+        Ok(true)
+    })
+    .await
+}
+
+fn replace_settings(config: &mut Config, new: Config) -> Result<()> {
+    if !config.jobs.is_empty() {
+        return Err(Error::Config("there are backups set up already".into()));
+    }
+    // Backups may exist that only the present key opens.
+    if config.public_key.is_some() && config.public_key != new.public_key {
+        return Err(Error::Config(
+            "this PC has its own password already, and the file belongs to another one".into(),
+        ));
+    }
+    *config = new;
+    Ok(())
 }
 
 /// Adds a backup, or changes the one with the same id.
@@ -424,6 +634,42 @@ mod tests {
         assert!(put_job(&mut config, job("docs", "Other"), true).is_err());
         put_job(&mut config, job("docs", "Renamed"), false).unwrap();
         assert_eq!(config.jobs, [job("docs", "Renamed")]);
+    }
+
+    #[test]
+    fn imported_settings_never_replace_a_key_or_backups() {
+        let with_key = |key: &RecoveryKey| Config {
+            public_key: Some(key.public_key()),
+            ..Config::default()
+        };
+        let (mine, other) = (RecoveryKey::generate(), RecoveryKey::generate());
+
+        let mut config = Config::default();
+        replace_settings(&mut config, with_key(&mine)).unwrap();
+        assert_eq!(config, with_key(&mine));
+        replace_settings(&mut config, with_key(&mine)).unwrap();
+        assert!(replace_settings(&mut config, with_key(&other)).is_err());
+        assert!(replace_settings(&mut config, Config::default()).is_err());
+        assert_eq!(config, with_key(&mine));
+
+        config.jobs.push(job("docs", "Documents"));
+        assert!(replace_settings(&mut config, with_key(&mine)).is_err());
+    }
+
+    #[test]
+    fn only_the_right_password_for_the_present_key_is_accepted() {
+        let password = |text: &str| SecretString::from(text.to_owned());
+        let (key, other) = (RecoveryKey::generate(), RecoveryKey::generate());
+        let mut config = Config {
+            public_key: Some(key.public_key()),
+            ..Config::default()
+        };
+        assert!(unlock(&config, &password("four random words here")).is_err());
+        config.locked_key = Some(key.lock(&password("four random words here")).unwrap());
+        assert!(unlock(&config, &password("four random words here")).is_ok());
+        assert!(unlock(&config, &password("four other words here")).is_err());
+        config.public_key = Some(other.public_key());
+        assert!(unlock(&config, &password("four random words here")).is_err());
     }
 
     #[test]

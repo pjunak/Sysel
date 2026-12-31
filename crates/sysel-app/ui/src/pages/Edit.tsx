@@ -13,8 +13,10 @@ import {
   ScheduleFields,
   TaskProgress,
 } from '../components.tsx';
-import { count, lines, newId } from '../format.ts';
+import { count, lines, newId, passwordProblem } from '../format.ts';
 import { useAction, useApp } from '../hooks.ts';
+import { Connect } from '../parts/Connect.tsx';
+import { NO_PASSWORD, NewPasswordFields, PasswordAdvice } from '../parts/Password.tsx';
 
 const NEW: Job = {
   id: '',
@@ -24,12 +26,18 @@ const NEW: Job = {
   source: { kind: 'local', folder: '', exclude: [] },
 };
 
+// Choices that are not servers. An id cannot look like either.
+const THIS_PC = '.';
+/** Being empty, it keeps the form from being saved before the server works. */
+const ANOTHER = '';
+
 /** Changes the backup called `id`, or adds one if there is no `id`. */
 export function Edit({ id }: { id: string | undefined }) {
   const { settings, reload } = useApp();
   const { jobs } = settings.config;
   const saved = jobs.find((job) => job.id === id);
   const [job, setJob] = useState(saved ?? NEW);
+  const [password, setPassword] = useState(NO_PASSWORD);
   const [exclude, setExclude] = useState(job.source.exclude.join('\n'));
   const { busy, error, run } = useAction();
 
@@ -49,8 +57,16 @@ export function Edit({ id }: { id: string | undefined }) {
     name: job.name.trim(),
     source: { ...job.source, exclude: lines(exclude) },
   });
+  const needsPassword = job.encrypt && settings.config.public_key === undefined;
   const save = () =>
     run(async () => {
+      if (needsPassword) {
+        const { password: first, repeated } = password;
+        const problem = passwordProblem(first, repeated, settings.minPassword);
+        if (problem) throw problem;
+        await api.createPassword(first);
+        await reload();
+      }
       await api.saveJob(complete(), !saved);
       await reload();
       location.hash = 'backups';
@@ -101,6 +117,12 @@ export function Edit({ id }: { id: string | undefined }) {
             checked={job.encrypt}
             onChange={(encrypt) => change({ encrypt })}
           />
+          {needsPassword && (
+            <>
+              <PasswordAdvice />
+              <NewPasswordFields value={password} onChange={setPassword} />
+            </>
+          )}
         </fieldset>
         <Rules job={job} onChange={change} />
         <Problem text={error} />
@@ -119,28 +141,38 @@ export function Edit({ id }: { id: string | undefined }) {
 function SourceFields(props: { source: Source; onChange: (source: Source) => void }) {
   const { servers } = useApp().settings.config;
   const { source, onChange } = props;
-  const choose = (server: string) =>
+  const [adding, setAdding] = useState(false);
+  const choose = (server: string) => {
+    setAdding(server === ANOTHER);
+    if (server === ANOTHER) return;
     onChange(
-      server === ''
+      server === THIS_PC
         ? { kind: 'local', folder: '', exclude: source.exclude }
         : { kind: 'server', server, folder: '', exclude: source.exclude, sqlite_snapshots: true },
     );
+  };
   return (
     <>
       <Field label="Where the files are">
         <select
-          value={source.kind === 'server' ? source.server : ''}
+          required
+          value={adding ? ANOTHER : source.kind === 'server' ? source.server : THIS_PC}
           onChange={(event) => choose(event.target.value)}
         >
-          <option value="">This PC</option>
+          <option value={THIS_PC}>This PC</option>
           {servers.map((server) => (
             <option key={server.id} value={server.id}>
               {server.address}, over SSH
             </option>
           ))}
+          <option value={ANOTHER}>Add another server</option>
         </select>
       </Field>
-      {source.kind === 'local' ? (
+      {adding ? (
+        <div className="panel">
+          <Connect onDone={(server) => choose(server.id)} />
+        </div>
+      ) : source.kind === 'local' ? (
         <FolderField
           label="Folder"
           value={source.folder}

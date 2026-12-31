@@ -38,14 +38,25 @@ pub enum Error {
     /// The server's identity is unknown or has changed.
     #[error(
         "the identity of {server} is not confirmed, so nothing was sent to it. \
-         Run `{command}` once and compare the fingerprint before you accept it. \
-         If you had connected before, find out why it changed first"
+         {}", if *.changed {
+            format!(
+                "It is not the one that you confirmed before. Find out why first: the server \
+                 may have been set up again, or something else may be answering in its place. \
+                 `{command}` shows more"
+            )
+        } else {
+            format!(
+                "Run `{command}` once and compare the fingerprint before you accept it"
+            )
+        }
     )]
     HostKey {
         /// Address of the server.
         server: String,
         /// Command that shows the server's fingerprint and asks about it.
         command: String,
+        /// Whether the user has confirmed a different identity before.
+        changed: bool,
     },
 
     /// The server refused every key that `ssh` offered.

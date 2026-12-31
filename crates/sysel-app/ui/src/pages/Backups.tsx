@@ -1,8 +1,8 @@
 import { useState } from 'react';
 
 import { type Job, type Sizes, api } from '../api.ts';
-import { Button, Page, Problem } from '../components.tsx';
-import { count, origin, size } from '../format.ts';
+import { Button, Page, Problem, SizeTable } from '../components.tsx';
+import { origin } from '../format.ts';
 import { useAction, useApp } from '../hooks.ts';
 
 /** What to back up. */
@@ -83,50 +83,5 @@ function JobPanel({ job }: { job: Job }) {
       )}
       <Problem text={error} />
     </section>
-  );
-}
-
-export function SizeTable({ sizes }: { sizes: Sizes }) {
-  const loose = sizes.bytes - sizes.folders.reduce((sum, folder) => sum + folder.bytes, 0);
-  const folders = sizes.folders.toSorted((a, b) => b.bytes - a.bytes);
-  return (
-    <>
-      <table>
-        <thead>
-          <tr>
-            <th>Folder</th>
-            <th className="number">Files</th>
-            <th className="number">Size</th>
-          </tr>
-        </thead>
-        <tbody>
-          {folders.map((folder) => (
-            <tr key={folder.name}>
-              <td>{folder.name}</td>
-              <td className="number">{folder.files.toLocaleString('en')}</td>
-              <td className="number">{size(folder.bytes)}</td>
-            </tr>
-          ))}
-          {loose > 0 && (
-            <tr>
-              <td className="muted">Files next to the folders</td>
-              <td />
-              <td className="number">{size(loose)}</td>
-            </tr>
-          )}
-          <tr className="strong">
-            <td>Together</td>
-            <td className="number">{sizes.files.toLocaleString('en')}</td>
-            <td className="number">{size(sizes.bytes)}</td>
-          </tr>
-        </tbody>
-      </table>
-      {sizes.unreadable > 0 && (
-        <p className="bad">
-          {count(sizes.unreadable, 'folder')} could not be opened, so the real size is larger.
-        </p>
-      )}
-      <p className="muted">Before compression. New folders are included automatically.</p>
-    </>
   );
 }

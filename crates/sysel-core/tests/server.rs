@@ -16,7 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use sysel_core::crypto::RecoveryKey;
-use sysel_core::source::measure;
+use sysel_core::source::{check, host_key, measure};
 use sysel_core::{CancelToken, Config, Error, Outcome, Result, Run, archive};
 use tempfile::TempDir;
 
@@ -267,6 +267,41 @@ fn connection_problems_are_told_apart() {
     assert!(matches!(error, Error::Unreachable { .. }) && error.is_temporary());
     let error = failing("sh: 1: python3: not found", 127);
     assert!(error.to_string().contains("Python 3 is not installed"));
+}
+
+#[test]
+fn a_server_is_tested_the_way_a_backup_uses_it() {
+    let fixture = Fixture::new();
+    let server = fixture.config().unwrap().servers.remove(0);
+    let test = || check(&server, &fixture.path("ssh"), &CancelToken::new());
+    test().unwrap();
+
+    fixture.ssh(&format!("echo Welcome; {WORKING_SSH}"));
+    let error = test().unwrap_err();
+    assert!(error.to_string().contains("text of its own"), "{error}");
+}
+
+#[test]
+fn a_stranger_is_asked_for_its_identity_and_nothing_else() {
+    let fixture = Fixture::new();
+    let server = fixture.config().unwrap().servers.remove(0);
+    let ask = || host_key(&server, &fixture.path("ssh"), &CancelToken::new());
+    // Writes down the options, and the identity where `ssh` would put it.
+    fixture.ssh(
+        r#"echo "$@" > "$HOME/options"
+        file=$(echo "$2" | sed 's/.*="\(.*\)"/\1/')
+        echo "example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5" > "$file"
+        echo "Permission denied (publickey)." >&2; exit 255"#,
+    );
+    let key = ask().unwrap();
+    assert_eq!(key.kind, "ssh-ed25519");
+    assert!(key.fingerprint.starts_with("SHA256:"));
+    let options = fs::read_to_string(fixture.path("home/options")).unwrap();
+    assert!(options.contains("PreferredAuthentications=none"));
+    assert!(!options.contains("python3"));
+
+    fixture.ssh("echo 'Connection refused' >&2; exit 255");
+    assert!(matches!(ask(), Err(Error::Unreachable { .. })));
 }
 
 #[test]

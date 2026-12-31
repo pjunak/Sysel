@@ -3,6 +3,7 @@
 //! Both kinds of source end the stream with the same [`Report`], so everything
 //! after this point is the same for a server and for a local folder.
 
+mod connect;
 mod local;
 mod server;
 
@@ -11,6 +12,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+pub use connect::{HostKey, check, create_key, host_key, known_hosts};
 pub use server::default_ssh;
 
 use crate::cancel::CancelToken;

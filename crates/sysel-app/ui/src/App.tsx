@@ -1,11 +1,12 @@
 import { api } from './api.ts';
 import { Button, Logo, Page, Problem } from './components.tsx';
-import { AppContext, useLoad, usePage, useStatus } from './hooks.ts';
+import { AppContext, useApp, useLoad, usePage, useStatus } from './hooks.ts';
 import { Backups } from './pages/Backups.tsx';
 import { Edit } from './pages/Edit.tsx';
 import { History } from './pages/History.tsx';
 import { Overview } from './pages/Overview.tsx';
 import { Settings } from './pages/Settings.tsx';
+import { Setup } from './pages/Setup.tsx';
 
 const PAGES = [
   { id: 'overview', title: 'Overview' },
@@ -61,8 +62,13 @@ function CurrentPage({ page, id }: { page: string; id: string | undefined }) {
     case 'settings':
       return <Settings />;
     default:
-      return <Overview />;
+      return <Start />;
   }
+}
+
+/** The overview, or the setup as long as there is nothing to look at. */
+function Start() {
+  return useApp().settings.config.jobs.length > 0 ? <Overview /> : <Setup />;
 }
 
 /** Shown instead of every page while the settings file cannot be used. */

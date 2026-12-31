@@ -55,16 +55,29 @@ backup disk and the password are enough on any computer.
 - Without `locked_key` in the settings, only the recovery key opens the backups.
   Nothing on the backup disk can then be attacked by guessing.
 
-Passwords and keys are typed without being shown, or read from a file. They cannot
-be given on the command line, which other programs can read and shells remember.
+Passwords and keys are typed without being shown, unless the user asks for it in the
+app, or read from a file. They cannot be given on the command line, which other
+programs can read and shells remember.
 
 Encryption comes from the `age` crate, which its authors still call beta. The
 format itself is stable, and archives also open with the original `age` program.
 
 ## SSH
 
-Sysel neither asks for nor stores SSH passwords and keys. It runs `ssh` with
-password prompts, forwarding and trust on first use turned off.
+Sysel never asks for an SSH password. It runs `ssh` with password prompts,
+forwarding and trust on first use turned off.
+
+- **A new server.** The app shows its fingerprint and how to look up the real one.
+  To get it, `ssh` connects without signing in, so the server learns nothing, not
+  even which keys the user has. Only when the user confirms it is that identity
+  added to `~/.ssh/known_hosts`.
+- **A server whose identity has changed.** The app warns and offers no way to
+  accept it. Remove the old line from `known_hosts` yourself if the change is real.
+- **The key to sign in.** Either one that the user already has, or one that Sysel
+  makes for itself, `ssh_key` next to the settings. It has no password, since
+  nobody is there to type it at night. Whoever can read the file can sign in, so
+  its line for the server starts with `restrict`, which turns off terminals and
+  forwarding. It does not limit which commands can run.
 
 The account it uses can do on the server whatever that account is allowed to do.
 A separate account that can only read the folder is better than an administrator.

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { RunRecord } from '../src/api.ts';
-import { day, duration, lastDays, lines, newId, size } from '../src/format.ts';
+import { day, duration, lastDays, lines, newId, passwordProblem, size } from '../src/format.ts';
 
 const now = new Date(2026, 11, 30, 10, 0);
 
@@ -59,6 +59,14 @@ test('ids are safe in file names and unique', () => {
   assert.equal(newId('Žluťoučký kůň!', []), 'zlutoucky-kun');
   assert.equal(newId('文書', ['backup']), 'backup-2');
   assert.match(newId('x'.repeat(80), []), /^x{36}$/);
+});
+
+test('a new password must be long and typed twice', () => {
+  assert.match(passwordProblem('short', 'short', 15) ?? '', /15 characters/);
+  // Each of these takes up two places in a JavaScript string.
+  assert.match(passwordProblem('🐹'.repeat(8), '🐹'.repeat(8), 15) ?? '', /15 characters/);
+  assert.match(passwordProblem('four random words', 'four random word', 15) ?? '', /not the same/);
+  assert.equal(passwordProblem('four random words', 'four random words', 15), undefined);
 });
 
 test('paths to leave out can be typed in any style', () => {

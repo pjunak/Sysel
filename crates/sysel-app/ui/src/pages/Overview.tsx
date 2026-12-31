@@ -43,8 +43,6 @@ export function Overview() {
     >
       {status.working && <Bar percent={status.percent} />}
       <Problem text={error} />
-      {status.ready ? (
-        <>
           <Section title="Backups">
             <div className="panel list">
               {settings.config.jobs.map((job) => (
@@ -65,12 +63,6 @@ export function Overview() {
             <Space usage={usage.value ?? []} jobs={settings.config.jobs} />
             <a href="#settings">Change what is kept</a>
           </div>
-        </>
-      ) : (
-        <div>
-          <a href="#edit">Add a backup</a>
-        </div>
-      )}
     </Page>
   );
 }

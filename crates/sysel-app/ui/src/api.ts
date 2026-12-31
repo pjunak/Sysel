@@ -69,7 +69,19 @@ export interface Config {
 export interface Settings {
   config: Config;
   hasPassword: boolean;
+  minPassword: number;
   startsWithWindows: boolean;
+}
+
+export type Connection =
+  | { kind: 'ready' }
+  | { kind: 'stranger'; key: string; fingerprint: string }
+  | { kind: 'refused' };
+
+export interface SshKey {
+  file: string;
+  /** The line for `authorized_keys` on the server. */
+  line: string;
 }
 
 export interface Status {
@@ -167,6 +179,16 @@ export const api = {
   startWithWindows: (start: boolean) => invoke<void>('start_with_windows', { start }),
   saveJob: (job: Job, isNew: boolean) => invoke<void>('save_job', { job, isNew }),
   removeJob: (id: string) => invoke<void>('remove_job', { id }),
+  saveServer: (server: Server) => invoke<void>('save_server', { server }),
+  removeServer: (id: string) => invoke<void>('remove_server', { id }),
+  connect: (server: Server) => invoke<Connection>('connect', { server }),
+  trust: (fingerprint: string) => invoke<void>('trust', { fingerprint }),
+  sshKey: () => invoke<SshKey>('ssh_key'),
+  createPassword: (password: string) => invoke<void>('create_password', { password }),
+  checkPassword: (password: string) => invoke<void>('check_password', { password }),
+  changePassword: (old: string, next: string) =>
+    invoke<void>('change_password', { old, new: next }),
+  importSettings: () => invoke<boolean>('import_settings'),
   measure: (source: Source) => invoke<Sizes>('measure', { source }),
   rehearse: (job: Job, onStep: OnStep) =>
     invoke<Report>('rehearse', { job, onStep: channel(onStep) }),

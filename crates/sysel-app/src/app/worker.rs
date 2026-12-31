@@ -63,6 +63,11 @@ impl Files {
         self.0.join("history.jsonl")
     }
 
+    /// The SSH key that Sysel can make for itself.
+    pub fn ssh_key(&self) -> PathBuf {
+        self.0.join("ssh_key")
+    }
+
     fn memory(&self) -> PathBuf {
         self.0.join("state.json")
     }
