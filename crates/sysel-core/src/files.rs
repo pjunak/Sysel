@@ -2,7 +2,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Creates a new file that only its owner can read. Fails if it already exists.
 ///
@@ -16,6 +16,15 @@ pub(crate) fn create_private(path: &Path) -> io::Result<File> {
         options.mode(0o600);
     }
     options.open(path)
+}
+
+/// The path in a form for comparing. Windows ignores upper and lower case.
+pub(crate) fn comparable(path: &Path) -> PathBuf {
+    if cfg!(windows) {
+        path.to_string_lossy().to_lowercase().into()
+    } else {
+        path.to_owned()
+    }
 }
 
 /// Makes text from elsewhere safe to show: one line, no control characters.

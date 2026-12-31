@@ -13,6 +13,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::PublicKey;
+use crate::files::comparable;
 use crate::retention::Retention;
 use crate::schedule::Schedule;
 use crate::{Error, Result};
@@ -293,7 +294,7 @@ impl Config {
                 if !folder.is_absolute() {
                     return Err(Error::Config("the folder must be a full path".into()));
                 }
-                if job.destination.starts_with(folder) {
+                if comparable(&job.destination).starts_with(comparable(folder)) {
                     return Err(Error::Config(
                         "the destination is inside the folder, so each backup would contain the \
                          ones before it"
@@ -517,5 +518,12 @@ mod tests {
             &format!("destination = \"{}\"", full("documents/backups")),
             "inside the folder",
         );
+        if cfg!(windows) {
+            rejects(
+                &format!("destination = \"{}\"", full("backups/documents")),
+                &format!("destination = \"{}\"", full("DOCUMENTS/backups")),
+                "inside the folder",
+            );
+        }
     }
 }

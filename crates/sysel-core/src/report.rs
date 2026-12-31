@@ -51,4 +51,14 @@ impl Report {
             });
         }
     }
+
+    /// Records a file that was saved, but not exactly as it was.
+    pub(crate) fn warn(&mut self, path: String, reason: impl Into<String>) {
+        if self.warnings.len() < MAX_LISTED {
+            self.warnings.push(Note {
+                path,
+                reason: reason.into(),
+            });
+        }
+    }
 }

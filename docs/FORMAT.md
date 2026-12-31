@@ -48,7 +48,7 @@ so its presence proves that the archive is complete:
 | `databases` | How many of them are database snapshots |
 | `skipped_total` | Files and folders that could not be read |
 | `skipped` | The first 200 of those, each with `path` and `reason` |
-| `warnings` | Files that were saved, but not as a snapshot, in the same form |
+| `warnings` | Files that were saved, but not as a snapshot or without their date, in the same form |
 
 An archive from a server keeps owners, permissions and symbolic links. Files with
 several hard links are stored once for each name. Sockets, pipes and devices are

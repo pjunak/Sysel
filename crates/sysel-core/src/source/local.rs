@@ -6,13 +6,21 @@
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use jiff::Timestamp;
 
 use crate::cancel::CancelToken;
+use crate::files::comparable;
 use crate::progress::{OnProgress, Progress};
 use crate::report::{REPORT_NAME, REPORT_VERSION, Report};
 use crate::{Error, Result};
+
+/// How much of a file is read before the archive announces it.
+///
+/// On Windows, a file that another program has locked can often be opened, and
+/// only reading it fails. By then it is too late to leave the file out.
+const TRIAL_BYTES: u64 = 64 * 1024;
 
 /// Writes everything in `root` except `exclude` to `output` as a tar archive.
 pub(super) fn write_tar(
@@ -30,7 +38,10 @@ pub(super) fn write_tar(
     progress(Progress::Starting);
     let mut walk = Walk {
         root,
-        exclude: exclude.iter().map(PathBuf::from).collect(),
+        exclude: exclude
+            .iter()
+            .map(|path| comparable(Path::new(path)))
+            .collect(),
         tar: tar::Builder::new(Counter {
             output,
             progress,
@@ -70,7 +81,7 @@ impl Walk<'_> {
         for entry in entries {
             self.cancel.check()?;
             let path = relative.join(entry.file_name());
-            if !self.exclude.contains(&path) {
+            if !self.exclude.contains(&comparable(&path)) {
                 self.add_entry(&entry, &path)?;
             }
         }
@@ -111,14 +122,18 @@ impl Walk<'_> {
                 .skip(slashed(path), "Sysel uses this name itself");
             return Ok(());
         }
-        let opened = File::open(self.root.join(path)).and_then(|file| {
+        let opened = File::open(self.root.join(path)).and_then(|mut file| {
             let metadata = file.metadata()?;
-            Ok((file, metadata))
+            let mut start = Vec::new();
+            if metadata.is_file() {
+                (&mut file).take(TRIAL_BYTES).read_to_end(&mut start)?;
+            }
+            Ok((io::Cursor::new(start).chain(file), metadata))
         });
         match opened {
-            Ok((file, metadata)) if metadata.is_file() => {
-                let size = metadata.len();
-                self.append(path, &metadata, ExactReader::new(file, size))?;
+            Ok((contents, metadata)) if metadata.is_file() => {
+                let contents = ExactReader::new(contents, metadata.len(), self.cancel);
+                self.append(path, &metadata, contents)?;
                 self.report.files += 1;
             }
             Ok(_) => {} // Replaced by something else a moment ago.
@@ -129,18 +144,45 @@ impl Walk<'_> {
 
     fn append(&mut self, path: &Path, metadata: &Metadata, data: impl Read) -> Result<()> {
         let mut header = tar::Header::new_gnu();
-        header.set_metadata(metadata);
+        // The other mode cannot handle dates before 1970 on Windows.
+        header.set_metadata_in_mode(
+            metadata,
+            if cfg!(windows) {
+                tar::HeaderMode::Deterministic
+            } else {
+                tar::HeaderMode::Complete
+            },
+        );
+        header.set_mtime(self.seconds_since_1970(path, metadata));
         if metadata.is_dir() {
             header.set_size(0);
         }
-        self.tar
-            .append_data(&mut header, path, data)
-            .map_err(|error| match error.downcast::<ReadFailed>() {
-                Ok(failed) => {
-                    Error::Incomplete(format!("{} changed or failed: {failed}", slashed(path)))
-                }
-                Err(source) => cannot_write(source),
-            })
+        let result = self.tar.append_data(&mut header, path, data);
+        // Being stopped also shows up as a read error. Report the real cause.
+        self.cancel.check()?;
+        result.map_err(|error| match error.downcast::<ReadFailed>() {
+            Ok(failed) => {
+                Error::Incomplete(format!("{} changed or failed: {failed}", slashed(path)))
+            }
+            Err(source) => cannot_write(source),
+        })
+    }
+
+    /// The date of a file as `tar` stores it, which has no dates before 1970.
+    fn seconds_since_1970(&mut self, path: &Path, metadata: &Metadata) -> u64 {
+        let Ok(modified) = metadata.modified() else {
+            return 0;
+        };
+        modified.duration_since(UNIX_EPOCH).map_or_else(
+            |_| {
+                self.report.warn(
+                    slashed(path),
+                    "saved without its date, which is before 1970",
+                );
+                0
+            },
+            |since| since.as_secs(),
+        )
     }
 
     /// Records something that could not be read. What vanished is not missed.
@@ -194,24 +236,29 @@ struct ReadFailed(String);
 ///
 /// A file that grows is cut at the size it had. One that shrinks would corrupt
 /// the archive, so it is an error.
-struct ExactReader {
-    file: File,
+struct ExactReader<'a, R> {
+    file: R,
     remaining: u64,
+    cancel: &'a CancelToken,
 }
 
-impl ExactReader {
-    fn new(file: File, size: u64) -> Self {
+impl<'a, R: Read> ExactReader<'a, R> {
+    fn new(file: R, size: u64, cancel: &'a CancelToken) -> Self {
         Self {
             file,
             remaining: size,
+            cancel,
         }
     }
 }
 
-impl Read for ExactReader {
+impl<R: Read> Read for ExactReader<'_, R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if self.remaining == 0 || buffer.is_empty() {
             return Ok(0);
+        }
+        if self.cancel.is_cancelled() {
+            return Err(io::Error::other("stopped"));
         }
         let read = match (&mut self.file).take(self.remaining).read(buffer) {
             Ok(0) => return Err(io::Error::other(ReadFailed("it became shorter".into()))),
@@ -318,8 +365,102 @@ mod tests {
     #[test]
     fn a_file_that_shrinks_stops_the_backup() {
         let file = tempfile::tempfile().unwrap();
-        let error = ExactReader::new(file, 10).read(&mut [0; 10]).unwrap_err();
+        let error = ExactReader::new(file, 10, &CancelToken::new())
+            .read(&mut [0; 10])
+            .unwrap_err();
         assert!(error.downcast::<ReadFailed>().is_ok());
+    }
+
+    #[test]
+    fn stopping_works_in_the_middle_of_a_file() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("large"), vec![1; 4 * 1024 * 1024]).unwrap();
+        let cancel = CancelToken::new();
+        let mut copied = 0;
+        let result = write_tar(
+            root.path(),
+            &[],
+            &mut io::sink(),
+            &cancel,
+            &mut |progress| {
+                if let Progress::Copying { bytes } = progress {
+                    copied = bytes;
+                    cancel.cancel();
+                }
+            },
+        );
+        assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
+        assert!(copied < 1024 * 1024, "{copied} bytes were still copied");
+    }
+
+    #[test]
+    fn a_file_from_before_1970_is_saved_without_its_date() {
+        let root = tempfile::tempdir().unwrap();
+        let file = File::create(root.path().join("old")).unwrap();
+        file.set_modified(UNIX_EPOCH - std::time::Duration::from_secs(86_400))
+            .unwrap();
+        let (tar, report) = pack(root.path(), &[]);
+        assert_eq!(report.files, 1);
+        assert_eq!(report.warnings[0].path, "old");
+        let mut archive = tar::Archive::new(tar.as_slice());
+        let entry = archive.entries().unwrap().next().unwrap().unwrap();
+        assert_eq!(entry.header().mtime().unwrap(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_files_are_reported_and_do_not_stop_the_backup() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        for name in ["closed to others", "contents locked", "free"] {
+            fs::write(root.path().join(name), "x").unwrap();
+        }
+        let _closed = File::options()
+            .read(true)
+            .share_mode(0)
+            .open(root.path().join("closed to others"))
+            .unwrap();
+        let locked = File::options()
+            .write(true)
+            .open(root.path().join("contents locked"))
+            .unwrap();
+        locked.lock().unwrap();
+
+        let (_, report) = pack(root.path(), &[]);
+        assert_eq!((report.files, report.skipped_total), (1, 2), "{report:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn junctions_are_reported_and_not_followed() {
+        let root = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("real"), "x").unwrap();
+        fs::write(target.path().join("elsewhere"), "x").unwrap();
+        // Unlike other links, these need no administrator.
+        let status = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(root.path().join("junction"))
+            .arg(target.path())
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let (_, report) = pack(root.path(), &[]);
+        assert_eq!(report.files, 1);
+        assert_eq!(report.skipped[0].path, "junction");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn exclusions_ignore_case_as_windows_does() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("Cache")).unwrap();
+        fs::write(root.path().join("Cache/c.txt"), "c").unwrap();
+        fs::write(root.path().join("a.txt"), "a").unwrap();
+        let (tar, _) = pack(root.path(), &["cache"]);
+        assert_eq!(names(&tar), ["a.txt", REPORT_NAME]);
     }
 
     #[cfg(unix)]
