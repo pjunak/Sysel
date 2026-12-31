@@ -1,8 +1,10 @@
 //! Small helpers for files on this computer.
 
-use std::fs::{File, OpenOptions};
-use std::io;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+
+use crate::{Error, Result};
 
 /// Creates a new file that only its owner can read. Fails if it already exists.
 ///
@@ -35,4 +37,20 @@ pub(crate) fn printable(text: &str) -> String {
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Writes `contents` to `path`. The old file stays intact if this fails.
+///
+/// # Errors
+///
+/// Fails if the folder cannot be created or the file cannot be written.
+pub fn replace_file(path: &Path, contents: &[u8]) -> Result<()> {
+    let failed = |e| Error::io("cannot write", path, e);
+    let folder = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(folder).map_err(failed)?;
+    let mut file = tempfile::NamedTempFile::new_in(folder).map_err(failed)?;
+    file.write_all(contents).map_err(failed)?;
+    file.as_file().sync_all().map_err(failed)?;
+    file.persist(path).map_err(|e| failed(e.error))?;
+    Ok(())
 }

@@ -13,7 +13,6 @@ mod write;
 
 use std::cmp::Reverse;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
@@ -25,6 +24,7 @@ pub use read::{Restored, export, is_encrypted, restore, verify};
 pub(crate) use write::write;
 
 use crate::config::Id;
+use crate::files::replace_file;
 use crate::report::Report;
 use crate::retention::Retention;
 use crate::{Error, Result};
@@ -222,14 +222,10 @@ fn read_manifest(archive: &Path) -> Option<Manifest> {
 /// Saves the manifest completely or not at all.
 fn write_manifest(archive: &Path, manifest: &Manifest) -> Result<()> {
     let path = manifest_path(archive);
-    let failed = |e| Error::io("cannot write", &path, e);
-    let text = serde_json::to_string_pretty(manifest).map_err(|e| failed(e.into()))?;
-    let folder = archive.parent().unwrap_or_else(|| Path::new("."));
-    let mut file = tempfile::NamedTempFile::new_in(folder).map_err(failed)?;
-    writeln!(file, "{text}").map_err(failed)?;
-    file.as_file().sync_all().map_err(failed)?;
-    file.persist(&path).map_err(|e| failed(e.error))?;
-    Ok(())
+    let mut text = serde_json::to_string_pretty(manifest)
+        .map_err(|e| Error::io("cannot write", &path, e.into()))?;
+    text.push('\n');
+    replace_file(&path, text.as_bytes())
 }
 
 impl Manifest {

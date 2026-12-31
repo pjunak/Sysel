@@ -1,6 +1,6 @@
 # Sysel
 
-Small backup tool: a Rust engine, a command line and, later, a Windows tray app.
+Small backup tool: a Rust engine, a command line and a Windows tray app.
 A personal project that other people may use. It holds copies of private data, so
 keep that safe first, then favour simple, clear code.
 
@@ -29,6 +29,7 @@ keep that safe first, then favour simple, clear code.
 ## Conventions
 
 - `sysel-core` has no interface and prints nothing.
+- `unsafe` is allowed only for the full-screen check in `sysel-app`.
 - Return errors. `unwrap`, `expect` and `panic!` are for tests only.
 - Write error messages for the user: what happened, and what to do.
 - Every public item has a doc comment. Comments explain why, not what.

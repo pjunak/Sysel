@@ -14,12 +14,13 @@ use jiff::Timestamp;
 use sysel_core::archive;
 use sysel_core::config::default_folder;
 use sysel_core::crypto::{LockedKey, MIN_PASSWORD_CHARS, RecoveryKey};
+use sysel_core::disk::{self, size_text as size};
 use sysel_core::history::{History, Record, RunResult};
 use sysel_core::secrecy::{ExposeSecret, SecretString};
 use sysel_core::source::{self, default_ssh};
-use sysel_core::{CancelToken, Config, Error, Result, Run, disk};
+use sysel_core::{CancelToken, Config, Error, Result, Run};
 
-use output::{ProgressLine, notes, size};
+use output::{ProgressLine, notes};
 
 /// Fetches, encrypts, checks and restores backups.
 #[derive(Parser)]

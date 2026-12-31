@@ -3,10 +3,10 @@
 ```text
 crates/sysel-core/   the engine: a library without any interface
 crates/sysel-cli/    `sysel`, a thin command line around it
+crates/sysel-app/    the Windows tray app
 ```
 
-The tray app will be a third crate that uses the same engine. Anything that both
-need belongs in `sysel-core`.
+Anything that both programs need belongs in `sysel-core`.
 
 ## One backup, step by step
 
@@ -45,6 +45,30 @@ not happen.
 | `history` | Log of past runs |
 | `report` | What the source says about its files |
 
+## The tray app
+
+| Module of `sysel-app` | Responsibility |
+|---|---|
+| `worker` | The one thread that waits and runs backups, one at a time |
+| `plan` | Which backup is due: set times, retries, skipped days. Pure calculation |
+| `status` | The state in words, for the tray and the window |
+| `tray` | Icon and menu |
+| `system` | What only Windows can do: full-screen check, registry, notifications |
+
+The worker looks at the clock, the settings and the history every 30 seconds. It
+does not sleep until the exact time, because the computer may sleep too, and its
+clock or the settings may change. The files are read again only if they changed, so
+the command line and a text editor can be used at the same time.
+
+`state.json`, next to the settings, holds what the history cannot say: when a
+backup was added, what was skipped, and which failed run will be repeated. Without
+it, the app still works.
+
+A failure that may go away by itself is tried again after 5 and after 30 minutes.
+Only then is the user told. Everything else is reported at once, since repeating a
+refused sign-in could get the computer blocked. A backup that was cut short because
+the app or Windows closed is due again at the next start.
+
 ## Decisions
 
 **The system's `ssh`, not an SSH library.** It is maintained by others, already
@@ -68,8 +92,8 @@ arrived.
 **Files that cannot be read do not stop a backup.** One locked file should not
 cost all the others. They are counted and named, and the interface must show
 them. If the disk fails in the middle of a file, zeros take the place of the rest,
-and the file is reported too. A folder without a single readable file is an error, since it usually
-means that a drive is missing.
+and the file is reported too. A folder without a single readable file is an error,
+since it usually means that a drive is missing.
 
 **Retention counts backups, not age.** If backups fail for two months, the last
 good ones are still there.

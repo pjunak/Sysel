@@ -6,14 +6,13 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
-use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::{LockedKey, PublicKey};
-use crate::files::comparable;
+use crate::files::{comparable, replace_file};
 use crate::retention::Retention;
 use crate::schedule::Schedule;
 use crate::{Error, Result};
@@ -41,6 +40,9 @@ pub struct Config {
     /// What jobs keep, unless they have their own rules.
     #[serde(default)]
     pub retention: Retention,
+    /// How the tray app behaves.
+    #[serde(default)]
+    pub app: App,
     /// Servers that jobs can fetch from.
     #[serde(default)]
     pub servers: Vec<Server>,
@@ -57,8 +59,31 @@ impl Default for Config {
             locked_key: None,
             schedule: Schedule::default(),
             retention: Retention::default(),
+            app: App::default(),
             servers: Vec::new(),
             jobs: Vec::new(),
+        }
+    }
+}
+
+/// Settings of the tray app. The command line ignores them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct App {
+    /// Do not start a scheduled backup while a full-screen program is running.
+    pub wait_for_full_screen: bool,
+    /// Show a notification when a backup fails.
+    pub notify_failure: bool,
+    /// Show a notification when a backup succeeds.
+    pub notify_success: bool,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self {
+            wait_for_full_screen: true,
+            notify_failure: true,
+            notify_success: false,
         }
     }
 }
@@ -223,15 +248,7 @@ impl Config {
     pub fn save(&self, path: &Path) -> Result<()> {
         self.validate()?;
         let text = toml::to_string_pretty(self).map_err(|e| Error::Config(e.to_string()))?;
-        let folder = path.parent().unwrap_or_else(|| Path::new("."));
-        let failed = |e| Error::io("cannot write", path, e);
-
-        fs::create_dir_all(folder).map_err(failed)?;
-        let mut file = tempfile::NamedTempFile::new_in(folder).map_err(failed)?;
-        file.write_all(text.as_bytes()).map_err(failed)?;
-        file.as_file().sync_all().map_err(failed)?;
-        file.persist(path).map_err(|e| failed(e.error))?;
-        Ok(())
+        replace_file(path, text.as_bytes())
     }
 
     /// The job with this id.

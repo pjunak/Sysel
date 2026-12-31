@@ -28,6 +28,7 @@ pub use age::secrecy;
 pub use cancel::CancelToken;
 pub use config::Config;
 pub use error::{Error, Result};
+pub use files::replace_file;
 pub use job::{Outcome, Run};
 pub use progress::{OnProgress, Progress};
 pub use report::{Note, REPORT_NAME, Report};

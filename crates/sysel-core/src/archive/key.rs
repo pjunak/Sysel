@@ -5,13 +5,14 @@
 //! holds the locked key, for example `sysel-key-1f0c9a7be254.age`.
 
 use std::fs::{self, File};
-use std::io::{BufReader, Read, Write};
+use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use age::secrecy::{ExposeSecret, SecretString};
 use sha2::{Digest, Sha256};
 
 use crate::crypto::{LockedKey, PublicKey, RecoveryKey};
+use crate::files::replace_file;
 use crate::{Error, Result};
 
 const PREFIX: &str = "sysel-key-";
@@ -34,13 +35,7 @@ pub fn save_key(folder: &Path, key: &PublicKey, locked: &LockedKey) -> Result<()
     if read(&path).as_ref() == Some(locked) {
         return Ok(());
     }
-    let failed = |e| Error::io("cannot write", &path, e);
-    fs::create_dir_all(folder).map_err(failed)?;
-    let mut file = tempfile::NamedTempFile::new_in(folder).map_err(failed)?;
-    file.write_all(locked.as_str().as_bytes()).map_err(failed)?;
-    file.as_file().sync_all().map_err(failed)?;
-    file.persist(&path).map_err(|e| failed(e.error))?;
-    Ok(())
+    replace_file(&path, locked.as_str().as_bytes())
 }
 
 /// Turns what the user typed into the key that opens `archive`.
@@ -126,6 +121,8 @@ fn read(path: &Path) -> Option<LockedKey> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
 
     fn password(text: &str) -> SecretString {

@@ -8,9 +8,8 @@ result, checks it, and keeps a sensible number of old copies.
 It is made for its author's own setup, but nothing about that setup is built in.
 If yours is similar, you are welcome to it.
 
-> **Status: early.** The engine and its command line work. The Windows tray app
-> with the schedule, setup helper and updates comes next. Until then, nothing
-> starts a backup on its own.
+> **Status: early.** The engine, its command line and the schedule in the Windows
+> tray work. The window, the setup helper and updates come next.
 
 ## What it does
 

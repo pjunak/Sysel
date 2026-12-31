@@ -1,0 +1,377 @@
+//! What the tray and the window say about the app, in words.
+
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use serde::Serialize;
+use sysel_core::Progress;
+use sysel_core::config::{Id, Job};
+use sysel_core::disk::size_text;
+use sysel_core::history::{Record, RunResult};
+
+use super::plan::{Memory, Plan};
+
+/// Decides the look of the tray icon.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mood {
+    #[default]
+    Asleep,
+    Working,
+    Paused,
+    Problem,
+}
+
+/// The state of the app, ready to show.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub mood: Mood,
+    pub title: String,
+    pub detail: String,
+    /// How far the running backup is, if that can be estimated.
+    pub percent: Option<u8>,
+    /// The backup that is running.
+    pub working: Option<Id>,
+    /// Whether there is anything to back up.
+    pub ready: bool,
+    pub paused: bool,
+    /// Whether today's run has been skipped, and whether it could be.
+    pub skipping: bool,
+    pub can_skip: bool,
+}
+
+/// The backup that is running.
+#[derive(Clone, Debug)]
+pub struct Working {
+    pub job: Id,
+    pub name: String,
+    pub step: Step,
+}
+
+/// [`Progress`] in a form that can be kept.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Step {
+    #[default]
+    Starting,
+    Copying {
+        bytes: u64,
+        folder: String,
+    },
+    Checking {
+        bytes: u64,
+        total: u64,
+    },
+}
+
+impl From<Progress<'_>> for Step {
+    fn from(progress: Progress<'_>) -> Self {
+        match progress {
+            Progress::Copying { bytes, folder } => Self::Copying {
+                bytes,
+                folder: folder.to_owned(),
+            },
+            Progress::Checking { bytes, total } => Self::Checking { bytes, total },
+            _ => Self::Starting,
+        }
+    }
+}
+
+impl Status {
+    /// Nothing works until the user has repaired a file.
+    pub fn broken(error: &sysel_core::Error) -> Self {
+        Self {
+            mood: Mood::Problem,
+            title: "Sysel cannot make backups".into(),
+            detail: sentence(&error.to_string()),
+            ..Self::default()
+        }
+    }
+
+    /// Describes the current state. `waiting` is a backup that is due, but has to
+    /// wait for a full-screen program.
+    pub fn new(
+        plan: &Plan<'_>,
+        memory: &Memory,
+        working: Option<&Working>,
+        waiting: Option<&Job>,
+    ) -> Self {
+        let mut status = Self {
+            ready: !plan.config.jobs.is_empty(),
+            paused: memory.paused,
+            skipping: memory.is_skipping(plan.now),
+            can_skip: memory.can_skip(plan),
+            ..Self::default()
+        };
+        if let Some(working) = working {
+            status.describe_work(working, memory.read_bytes(&working.job));
+        } else if !status.ready {
+            status.title = "Nothing is backed up yet".into();
+            status.detail = "Choose what to back up first.".into();
+        } else {
+            status.describe_rest(plan, memory, waiting);
+        }
+        status
+    }
+
+    fn describe_work(&mut self, working: &Working, expected: Option<u64>) {
+        self.mood = Mood::Working;
+        self.working = Some(working.job.clone());
+        self.title = format!("Backing up {}", working.name);
+        self.detail = match &working.step {
+            Step::Starting => "Connecting.".into(),
+            Step::Copying { bytes, folder } => {
+                let what = if folder.is_empty() {
+                    "files"
+                } else {
+                    folder.as_str()
+                };
+                let expected = expected.filter(|expected| expected > bytes);
+                self.percent = expected.and_then(|expected| percent(*bytes, expected));
+                match expected {
+                    Some(expected) => format!(
+                        "Copying {what}. {} of about {}, then a check of the finished file.",
+                        size_text(*bytes),
+                        size_text(expected)
+                    ),
+                    None => format!("Copying {what}. {} so far.", size_text(*bytes)),
+                }
+            }
+            Step::Checking { bytes, total } => {
+                self.percent = percent(*bytes, *total);
+                "Checking the finished file.".into()
+            }
+        };
+    }
+
+    fn describe_rest(&mut self, plan: &Plan<'_>, memory: &Memory, waiting: Option<&Job>) {
+        let jobs = &plan.config.jobs;
+        let failed = jobs.iter().find_map(|job| {
+            let last = plan.records.iter().rfind(|record| record.job == job.id)?;
+            match &last.result {
+                RunResult::Failed { reason } => Some((job, reason)),
+                _ => None,
+            }
+        });
+        let next = jobs.iter().map(|job| memory.next(plan, job)).min();
+        let next = next.map_or(String::new(), |next| {
+            if next <= plan.now {
+                "now".into()
+            } else {
+                when(next, plan.now, plan.zone)
+            }
+        });
+        let last = last_good(plan, None);
+
+        if let Some((job, reason)) = failed {
+            self.mood = Mood::Problem;
+            self.title = format!("{} was not backed up", job.name);
+            let next = if memory.will_retry(&job.id) {
+                format!("Sysel tries again {next}.")
+            } else if memory.paused {
+                "Sysel is paused.".into()
+            } else {
+                format!("The next run is {next}.")
+            };
+            self.detail = format!(
+                "{} {} {next}",
+                sentence(reason),
+                last_good(plan, Some(&job.id))
+            );
+        } else if memory.paused {
+            self.title = "Paused".into();
+            self.detail = format!("Nothing starts until you continue. {last}");
+        } else if let Some(job) = waiting {
+            self.title = "Waiting for a full-screen program".into();
+            self.detail = format!("{} starts when it is closed. {last}", job.name);
+        } else {
+            // "today" would be odd here.
+            let until = next.strip_prefix("today at ").unwrap_or(&next);
+            self.title = format!("Asleep until {until}");
+            self.detail = last;
+        }
+        if memory.paused || (waiting.is_some() && failed.is_none()) {
+            self.mood = Mood::Paused;
+        }
+    }
+}
+
+/// A sentence about the last good backup, of one job or of any.
+pub fn last_good(plan: &Plan<'_>, job: Option<&Id>) -> String {
+    let good = |record: &&Record| {
+        matches!(record.result, RunResult::Done { .. })
+            && job.is_none_or(|job| record.job == *job)
+            && plan.config.jobs.iter().any(|job| job.id == record.job)
+    };
+    let Some(record) = plan.records.iter().rfind(good) else {
+        return "There is no good backup yet.".into();
+    };
+    let time = when(record.finished, plan.now, plan.zone);
+    match record.result {
+        RunResult::Done { skipped, .. } if skipped > 0 => {
+            format!("The last good backup is from {time}, without {skipped} unreadable files.")
+        }
+        _ => format!("The last good backup is from {time}."),
+    }
+}
+
+/// A time the way people say it, such as `yesterday at 20:03`.
+pub fn when(time: Timestamp, now: Timestamp, zone: &TimeZone) -> String {
+    let local = |time: Timestamp| time.to_zoned_datetime(zone.clone());
+    let (time, today) = (local(time), local(now).date());
+    let is = |day: Result<Date, jiff::Error>| day.is_ok_and(|day| day == time.date());
+    let day = if time.date() == today {
+        "today".into()
+    } else if is(today.yesterday()) {
+        "yesterday".into()
+    } else if is(today.tomorrow()) {
+        "tomorrow".into()
+    } else {
+        time.strftime("%-d %b").to_string()
+    };
+    format!("{day} at {}", time.strftime("%H:%M"))
+}
+
+/// Turns an error message into a sentence. Addresses keep their spelling.
+pub fn sentence(message: &str) -> String {
+    let first = message.split(' ').next().unwrap_or_default();
+    let mut text = if first.contains(['@', '.', '\\', '/']) {
+        message.to_owned()
+    } else {
+        let mut chars = message.chars();
+        chars.next().map_or(String::new(), |first| {
+            first.to_uppercase().chain(chars).collect()
+        })
+    };
+    if !text.ends_with(['.', '!', '?']) {
+        text.push('.');
+    }
+    text
+}
+
+fn percent(part: u64, whole: u64) -> Option<u8> {
+    let percent = part.saturating_mul(100).checked_div(whole)?;
+    Some(u8::try_from(percent).unwrap_or(100).min(100))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::plan::Ending;
+    use sysel_core::Config;
+
+    fn at(text: &str) -> Timestamp {
+        format!("{text}Z").parse().unwrap()
+    }
+
+    fn record(started: &str, result: RunResult) -> Record {
+        Record {
+            job: "apps".parse().unwrap(),
+            started: at(started),
+            finished: at(started),
+            result,
+        }
+    }
+
+    fn done(skipped: u64) -> RunResult {
+        RunResult::Done {
+            archive: "a".into(),
+            size: 1,
+            files: 1,
+            databases: 0,
+            skipped,
+            skipped_files: Vec::new(),
+            warnings: Vec::new(),
+            cleanup_error: None,
+        }
+    }
+
+    fn failed() -> RunResult {
+        RunResult::Failed {
+            reason: "me@example.com could not be reached: no answer".into(),
+        }
+    }
+
+    fn status(records: &[Record], change: impl FnOnce(&mut Memory)) -> Status {
+        let config = Config::from_toml(
+            r#"
+            version = 1
+            [[jobs]]
+            id = "apps"
+            name = "Server apps"
+            destination = "C:/Backups"
+            encrypt = false
+            source = { kind = "local", folder = "C:/Apps" }
+            "#,
+        )
+        .unwrap();
+        let mut memory = Memory::default();
+        memory.follow(&config.jobs, at("2026-12-01T10:00:00"));
+        change(&mut memory);
+        let plan = Plan {
+            config: &config,
+            records,
+            now: at("2026-12-30T10:00:00"),
+            zone: &TimeZone::UTC,
+        };
+        Status::new(&plan, &memory, None, None)
+    }
+
+    #[test]
+    fn a_quiet_day() {
+        let status = status(&[record("2026-12-29T20:00:00", done(5))], |_| {});
+        assert_eq!(status.mood, Mood::Asleep);
+        assert_eq!(status.title, "Asleep until 20:00");
+        assert_eq!(
+            status.detail,
+            "The last good backup is from yesterday at 20:00, without 5 unreadable files."
+        );
+    }
+
+    #[test]
+    fn a_failure_names_the_reason_the_last_good_backup_and_the_next_run() {
+        let records = [
+            record("2026-12-20T20:00:00", done(0)),
+            record("2026-12-29T20:00:00", failed()),
+        ];
+        let status = status(&records, |_| {});
+        assert_eq!(status.mood, Mood::Problem);
+        assert_eq!(status.title, "Server apps was not backed up");
+        assert_eq!(
+            status.detail,
+            "me@example.com could not be reached: no answer. The last good backup is from \
+             20 Dec at 20:00. The next run is today at 20:00."
+        );
+    }
+
+    #[test]
+    fn a_failure_that_will_be_repeated_says_when() {
+        let status = status(&[record("2026-12-30T09:58:00", failed())], |memory| {
+            let (id, time) = ("apps".parse().unwrap(), at("2026-12-30T09:58:00"));
+            assert!(memory.finished(&id, time, time, Ending::TryAgain));
+        });
+        assert!(
+            status
+                .detail
+                .ends_with("There is no good backup yet. Sysel tries again today at 10:03."),
+            "{}",
+            status.detail
+        );
+    }
+
+    #[test]
+    fn a_pause_is_visible_even_after_a_failure() {
+        let status = status(&[record("2026-12-29T20:00:00", failed())], |memory| {
+            memory.paused = true;
+        });
+        assert_eq!(status.mood, Mood::Paused);
+        assert!(status.detail.ends_with("Sysel is paused."));
+    }
+
+    #[test]
+    fn messages_become_sentences() {
+        assert_eq!(sentence("settings: bad"), "Settings: bad.");
+        assert_eq!(sentence("me@host refused"), "me@host refused.");
+        assert_eq!(sentence(""), ".");
+    }
+}

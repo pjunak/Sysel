@@ -75,8 +75,9 @@ as plain text, so it must not contain a password.
 
 ## In the code
 
-- `unsafe` is forbidden in this repository. The libraries for compression and
-  cryptography do use it.
+- `unsafe` is forbidden in this repository, with one exception: asking Windows
+  whether a full-screen program is running. The libraries for compression,
+  cryptography and the window do use it.
 - Data from outside is not trusted: tar entries, the report, manifests and
   messages from the server are checked or cleaned before use.
 - Errors, `Debug` output and logs never contain the recovery key or the password.

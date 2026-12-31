@@ -1,0 +1,680 @@
+//! The thread that waits for the next backup and runs it.
+//!
+//! It is the only place where backups start, so there is never more than one at a
+//! time. The tray and the window only leave requests for it.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime};
+use std::{fs, io};
+
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use sysel_core::config::{Id, Job};
+use sysel_core::history::{History, Record, RunResult};
+use sysel_core::source::default_ssh;
+use sysel_core::{CancelToken, Config, Error, Outcome, Progress, Result, Run};
+
+use super::plan::{Ending, Memory, Plan};
+use super::status::{Status, Step, Working, last_good, sentence};
+
+/// How often to look at the clock. Waiting for the exact time would not work, as
+/// the computer may sleep, and its clock or the settings may change.
+const TICK: Duration = Duration::from_secs(30);
+
+/// Time after the start for the network to come up and the computer to settle.
+const SETTLE: Duration = Duration::from_secs(60);
+
+/// How often a running backup reports its progress.
+const REPORT_EVERY: Duration = Duration::from_millis(300);
+
+/// The world outside the worker.
+pub trait Desktop: Send + Sync + 'static {
+    /// Whether a program that should not be disturbed fills the screen.
+    fn is_full_screen(&self) -> bool;
+    /// Shows the new state.
+    fn show(&self, status: &Status);
+    /// Tells the user how a backup ended.
+    fn notify(&self, notice: &Notice);
+}
+
+/// A message about a finished backup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub job: Id,
+    pub title: String,
+    pub text: String,
+    pub failed: bool,
+}
+
+/// Settings and data of the app: `config.toml`, `history.jsonl` and `state.json`.
+#[derive(Clone, Debug)]
+pub struct Files(PathBuf);
+
+impl Files {
+    pub fn in_folder(folder: PathBuf) -> Self {
+        Self(folder)
+    }
+
+    pub fn config(&self) -> PathBuf {
+        self.0.join("config.toml")
+    }
+
+    pub fn history(&self) -> PathBuf {
+        self.0.join("history.jsonl")
+    }
+
+    fn memory(&self) -> PathBuf {
+        self.0.join("state.json")
+    }
+
+    /// Reads the settings. There are none before the first start.
+    pub fn load_config(&self) -> Result<Config> {
+        if self.config().try_exists().unwrap_or(true) {
+            Config::load(&self.config())
+        } else {
+            Ok(Config::default())
+        }
+    }
+}
+
+/// A handle to the thread. Clones refer to the same one.
+#[derive(Clone)]
+pub struct Worker(Arc<Shared>);
+
+struct Shared {
+    files: Files,
+    desktop: Box<dyn Desktop>,
+    state: Mutex<State>,
+    changed: Condvar,
+}
+
+struct State {
+    memory: Memory,
+    /// Backups that the user has started by hand.
+    requests: Vec<Id>,
+    working: Option<(Working, CancelToken)>,
+    status: Status,
+    /// Set together with `changed`, so that no request is missed.
+    wake: bool,
+    quit: bool,
+}
+
+/// What is on disk, read again only after a change.
+#[derive(Default)]
+struct Data {
+    config: Config,
+    records: Vec<Record>,
+    versions: Option<[Version; 2]>,
+}
+
+/// Changes whenever a file does.
+type Version = Option<(SystemTime, u64)>;
+
+impl Worker {
+    /// Prepares the worker. Nothing happens before [`start`](Self::start).
+    pub fn new(files: Files, desktop: impl Desktop) -> Self {
+        let memory = Memory::load(&files.memory());
+        Self(Arc::new(Shared {
+            files,
+            desktop: Box::new(desktop),
+            state: Mutex::new(State {
+                memory,
+                requests: Vec::new(),
+                working: None,
+                status: Status::default(),
+                wake: false,
+                quit: false,
+            }),
+            changed: Condvar::new(),
+        }))
+    }
+
+    /// Starts the thread. It ends after [`quit`](Self::quit).
+    pub fn start(&self) -> io::Result<JoinHandle<()>> {
+        self.start_after(SETTLE)
+    }
+
+    fn start_after(&self, settle: Duration) -> io::Result<JoinHandle<()>> {
+        let worker = self.clone();
+        thread::Builder::new()
+            .name("worker".into())
+            .spawn(move || worker.work(settle))
+    }
+
+    /// The state that was shown last.
+    pub fn status(&self) -> Status {
+        self.lock().status.clone()
+    }
+
+    /// Starts these backups as soon as possible, one after another.
+    pub fn run_now(&self, jobs: impl IntoIterator<Item = Id>) {
+        self.request(|state| {
+            for job in jobs {
+                if !state.requests.contains(&job) {
+                    state.requests.push(job);
+                }
+            }
+        });
+    }
+
+    /// Starts all backups.
+    pub fn run_all(&self) -> Result<()> {
+        let config = self.0.files.load_config()?;
+        self.run_now(config.jobs.into_iter().map(|job| job.id));
+        Ok(())
+    }
+
+    /// Stops the running backup and forgets the ones that the user had started.
+    pub fn stop(&self) {
+        self.request(|state| {
+            state.requests.clear();
+            if let Some((_, cancel)) = &state.working {
+                cancel.cancel();
+            }
+        });
+    }
+
+    /// Stops or continues the schedule. A running backup goes on.
+    pub fn pause(&self, paused: bool) {
+        self.request(|state| state.memory.paused = paused);
+        self.save_memory();
+    }
+
+    /// Leaves out what would still run today, or takes that back.
+    pub fn skip_today(&self, skip: bool) -> Result<()> {
+        let mut data = Data::default();
+        data.refresh(&self.0.files)?;
+        let (now, zone) = (Timestamp::now(), TimeZone::system());
+        self.request(|state| {
+            if skip {
+                state.memory.skip_today(&data.plan(now, &zone));
+            } else {
+                state.memory.unskip(now);
+            }
+        });
+        self.save_memory();
+        Ok(())
+    }
+
+    /// Ends the thread. A backup that is running is stopped and will be due again
+    /// after the next start.
+    pub fn quit(&self) {
+        self.request(|state| {
+            state.quit = true;
+            if let Some((_, cancel)) = &state.working {
+                cancel.cancel();
+            }
+        });
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn request(&self, change: impl FnOnce(&mut State)) {
+        let mut state = self.lock();
+        change(&mut state);
+        state.wake = true;
+        self.0.changed.notify_all();
+    }
+
+    fn save_memory(&self) {
+        let memory = self.lock().memory.clone();
+        if let Err(error) = memory.save(&self.0.files.memory()) {
+            eprintln!("Warning: {error}");
+        }
+    }
+
+    fn work(&self, settle: Duration) {
+        let started = Instant::now();
+        let mut data = Data::default();
+        loop {
+            // Requests that arrive from here on lead to another round.
+            self.lock().wake = false;
+            let settled = started.elapsed() >= settle;
+            match data.refresh(&self.0.files) {
+                Ok(()) => {
+                    if let Some(job) = self.choose(&data, settled) {
+                        self.run(&data, &job);
+                        continue;
+                    }
+                }
+                Err(error) => self.show(Status::broken(&error)),
+            }
+            let wait = match settle.saturating_sub(started.elapsed()) {
+                Duration::ZERO => TICK,
+                rest => rest.min(TICK),
+            };
+            let mut state = self.lock();
+            while !state.wake && !state.quit {
+                let (next, waited) = self
+                    .0
+                    .changed
+                    .wait_timeout(state, wait)
+                    .unwrap_or_else(PoisonError::into_inner);
+                state = next;
+                if waited.timed_out() {
+                    break;
+                }
+            }
+            if state.quit {
+                return;
+            }
+        }
+    }
+
+    /// Picks the backup to run now, and shows the state if there is none.
+    fn choose(&self, data: &Data, settled: bool) -> Option<Job> {
+        let (now, zone) = (Timestamp::now(), TimeZone::system());
+        let plan = data.plan(now, &zone);
+        let mut state = self.lock();
+        let before = state.memory.clone();
+        state.memory.follow(&data.config.jobs, now);
+        let is_new = state.memory != before;
+
+        let mut chosen = None;
+        while chosen.is_none() && !state.quit && !state.requests.is_empty() {
+            let id = state.requests.remove(0);
+            chosen = data.config.jobs.iter().find(|job| job.id == id).cloned();
+        }
+        let mut waiting = None;
+        if chosen.is_none() && settled && !state.memory.paused && !state.quit {
+            let due = state.memory.due(&plan).cloned();
+            if data.config.app.wait_for_full_screen && self.0.desktop.is_full_screen() {
+                waiting = due;
+            } else {
+                chosen = due;
+            }
+        }
+        let status = Status::new(&plan, &state.memory, None, waiting.as_ref());
+        drop(state);
+        if is_new {
+            self.save_memory();
+        }
+        if chosen.is_none() {
+            self.show(status);
+        }
+        chosen
+    }
+
+    fn run(&self, data: &Data, job: &Job) {
+        let started = Timestamp::now();
+        let cancel = CancelToken::new();
+        {
+            let mut state = self.lock();
+            // `quit` finds a running backup only from here on.
+            if state.quit {
+                return;
+            }
+            let working = Working {
+                job: job.id.clone(),
+                name: job.name.clone(),
+                step: Step::default(),
+            };
+            state.working = Some((working, cancel.clone()));
+        }
+        self.show_progress(data);
+
+        let mut read_bytes = 0;
+        let mut reported = Instant::now();
+        let ssh = default_ssh();
+        let run = Run {
+            config: &data.config,
+            job,
+            ssh: &ssh,
+            cancel: &cancel,
+        };
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            run.backup(started, &mut |progress| {
+                if let Progress::Copying { bytes, .. } = progress {
+                    read_bytes = bytes;
+                }
+                if reported.elapsed() >= REPORT_EVERY {
+                    reported = Instant::now();
+                    if let Some((working, _)) = &mut self.lock().working {
+                        working.step = progress.into();
+                    }
+                    self.show_progress(data);
+                }
+            })
+        }))
+        // A fault in one backup must not end the schedule of all of them.
+        .unwrap_or_else(|_| Err(Error::Source("Sysel made an internal mistake".into())));
+
+        let mut state = self.lock();
+        state.working = None;
+        if state.quit && matches!(result, Err(Error::Cancelled)) {
+            return;
+        }
+        drop(state);
+        self.finish(data, job, started, &result, read_bytes);
+    }
+
+    /// Writes down how a backup ended and tells the user.
+    fn finish(
+        &self,
+        data: &Data,
+        job: &Job,
+        started: Timestamp,
+        result: &Result<Outcome>,
+        read_bytes: u64,
+    ) {
+        let now = Timestamp::now();
+        let ending = match result {
+            Ok(_) => Ending::Done { read_bytes },
+            Err(error) if error.is_temporary() => Ending::TryAgain,
+            Err(_) => Ending::GiveUp,
+        };
+        let logged = History::at(&self.0.files.history()).add(&Record {
+            job: job.id.clone(),
+            started,
+            finished: now,
+            result: RunResult::from(result),
+        });
+        if let Err(error) = logged {
+            eprintln!("Warning: {error}");
+        }
+        let again = self.lock().memory.finished(&job.id, started, now, ending);
+        self.save_memory();
+
+        let app = &data.config.app;
+        let notice = match result {
+            Ok(outcome) if app.notify_success => Notice {
+                job: job.id.clone(),
+                title: format!("{} is backed up", job.name),
+                text: format!("{} files, saved and checked.", outcome.report.files),
+                failed: false,
+            },
+            Err(error) if app.notify_failure && !again && !matches!(error, Error::Cancelled) => {
+                let zone = TimeZone::system();
+                Notice {
+                    job: job.id.clone(),
+                    title: format!("{} was not backed up", job.name),
+                    text: format!(
+                        "{} {}",
+                        sentence(&error.to_string()),
+                        last_good(&data.plan(now, &zone), Some(&job.id))
+                    ),
+                    failed: true,
+                }
+            }
+            _ => return,
+        };
+        self.0.desktop.notify(&notice);
+    }
+
+    fn show_progress(&self, data: &Data) {
+        let (now, zone) = (Timestamp::now(), TimeZone::system());
+        let state = self.lock();
+        let working = state.working.as_ref().map(|(working, _)| working);
+        let status = Status::new(&data.plan(now, &zone), &state.memory, working, None);
+        drop(state);
+        self.show(status);
+    }
+
+    fn show(&self, status: Status) {
+        {
+            let mut state = self.lock();
+            if state.status == status {
+                return;
+            }
+            state.status = status.clone();
+        }
+        self.0.desktop.show(&status);
+    }
+}
+
+impl Data {
+    fn refresh(&mut self, files: &Files) -> Result<()> {
+        let version = |path: &Path| -> Version {
+            let metadata = fs::metadata(path).ok()?;
+            Some((metadata.modified().ok()?, metadata.len()))
+        };
+        let versions = [version(&files.config()), version(&files.history())];
+        if self.versions != Some(versions) {
+            self.versions = None; // Stays so if anything below fails.
+            self.config = files.load_config()?;
+            self.records = History::at(&files.history()).read()?;
+            self.versions = Some(versions);
+        }
+        Ok(())
+    }
+
+    fn plan<'a>(&'a self, now: Timestamp, zone: &'a TimeZone) -> Plan<'a> {
+        Plan {
+            config: &self.config,
+            records: &self.records,
+            now,
+            zone,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{self, Receiver, Sender};
+
+    use super::*;
+    use crate::app::status::Mood;
+
+    /// Passes everything on to the test.
+    struct Fake {
+        full_screen: Arc<AtomicBool>,
+        shown: Sender<Status>,
+        notices: Sender<Notice>,
+    }
+
+    impl Desktop for Fake {
+        fn is_full_screen(&self) -> bool {
+            self.full_screen.load(Ordering::Relaxed)
+        }
+
+        fn show(&self, status: &Status) {
+            let _ = self.shown.send(status.clone());
+        }
+
+        fn notify(&self, notice: &Notice) {
+            let _ = self.notices.send(notice.clone());
+        }
+    }
+
+    struct Fixture {
+        folder: tempfile::TempDir,
+        worker: Worker,
+        thread: Option<JoinHandle<()>>,
+        full_screen: Arc<AtomicBool>,
+        shown: Receiver<Status>,
+        notices: Receiver<Notice>,
+    }
+
+    impl Fixture {
+        /// `hour` is the time of the daily run.
+        fn new(source: &str, time: &str) -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let path = |name: &str| folder.path().join(name).display().to_string();
+            fs::create_dir(folder.path().join("files")).unwrap();
+            fs::write(folder.path().join("files/a.txt"), "hello").unwrap();
+            let config = format!(
+                "version = 1\n\
+                 schedule = {{ time = \"{time}\" }}\n\
+                 [[jobs]]\nid = \"docs\"\nname = \"Documents\"\nencrypt = false\n\
+                 destination = '{}'\nsource = {{ kind = \"local\", folder = '{}' }}\n",
+                path("backups"),
+                path(source),
+            );
+            fs::write(folder.path().join("config.toml"), config).unwrap();
+
+            let full_screen = Arc::new(AtomicBool::new(false));
+            let (shown_to, shown) = mpsc::channel();
+            let (notices_to, notices) = mpsc::channel();
+            let desktop = Fake {
+                full_screen: Arc::clone(&full_screen),
+                shown: shown_to,
+                notices: notices_to,
+            };
+            let worker = Worker::new(Files::in_folder(folder.path().to_owned()), desktop);
+            Self {
+                folder,
+                worker,
+                thread: None,
+                full_screen,
+                shown,
+                notices,
+            }
+        }
+
+        /// Makes a run due since yesterday.
+        fn missed_a_run(self) -> Self {
+            let long_ago = Timestamp::now() - jiff::SignedDuration::from_hours(72);
+            let config = Config::load(&self.folder.path().join("config.toml")).unwrap();
+            self.worker.lock().memory.follow(&config.jobs, long_ago);
+            self
+        }
+
+        fn start(mut self) -> Self {
+            self.thread = Some(self.worker.start_after(Duration::ZERO).unwrap());
+            self
+        }
+
+        #[track_caller]
+        fn wait_for(&self, what: impl Fn(&Status) -> bool) -> Status {
+            let end = Instant::now() + Duration::from_secs(20);
+            let mut last = None;
+            while let Ok(status) = self
+                .shown
+                .recv_timeout(end.saturating_duration_since(Instant::now()))
+            {
+                if what(&status) {
+                    return status;
+                }
+                last = Some(status);
+            }
+            panic!("it never happened, the last status was {last:?}");
+        }
+
+        fn records(&self) -> Vec<Record> {
+            let path = self.folder.path().join("history.jsonl");
+            History::at(&path).read().unwrap()
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            self.worker.quit();
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    fn rests(status: &Status) -> bool {
+        status.working.is_none()
+    }
+
+    #[test]
+    fn a_missed_backup_runs_by_itself_and_only_once() {
+        let fixture = Fixture::new("files", "00:00").missed_a_run().start();
+        fixture.wait_for(|status| status.mood == Mood::Working);
+        let status = fixture.wait_for(rests);
+        assert_eq!(status.mood, Mood::Asleep, "{status:?}");
+        assert!(status.title.contains("tomorrow at 00:00"), "{status:?}");
+        assert!(matches!(
+            fixture.records()[..],
+            [Record {
+                result: RunResult::Done { files: 1, .. },
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn a_backup_started_by_hand_ignores_a_pause_and_a_game() {
+        let fixture = Fixture::new("files", "00:00").start();
+        fixture.full_screen.store(true, Ordering::Relaxed);
+        fixture.worker.pause(true);
+        fixture.wait_for(|status| status.mood == Mood::Paused);
+        fixture.worker.run_all().unwrap();
+        fixture.wait_for(|status| status.mood == Mood::Working);
+        fixture.wait_for(rests);
+        assert_eq!(fixture.records().len(), 1);
+    }
+
+    #[test]
+    fn a_due_backup_waits_for_a_game_and_for_a_pause_to_end() {
+        let fixture = Fixture::new("files", "00:00").missed_a_run();
+        fixture.full_screen.store(true, Ordering::Relaxed);
+        let fixture = fixture.start();
+        let status = fixture.wait_for(|status| status.mood == Mood::Paused);
+        assert!(status.title.contains("full-screen"), "{status:?}");
+        fixture.worker.pause(true);
+        fixture.full_screen.store(false, Ordering::Relaxed);
+        fixture.wait_for(|status| status.paused);
+        assert!(fixture.records().is_empty());
+        fixture.worker.pause(false);
+        fixture.wait_for(|status| status.mood == Mood::Asleep);
+        assert_eq!(fixture.records().len(), 1);
+    }
+
+    #[test]
+    fn a_failure_is_shown_noted_and_reported() {
+        let fixture = Fixture::new("missing", "00:00").start();
+        fixture.worker.run_all().unwrap();
+        let status = fixture.wait_for(|status| status.mood == Mood::Problem);
+        assert_eq!(status.title, "Documents was not backed up");
+        let notice = fixture
+            .notices
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        assert!(notice.failed);
+        assert!(notice.text.ends_with("There is no good backup yet."));
+    }
+
+    #[test]
+    fn broken_settings_are_a_problem_until_they_are_repaired() {
+        let fixture = Fixture::new("files", "00:00");
+        let path = fixture.folder.path().join("config.toml");
+        let good = fs::read(&path).unwrap();
+        fs::write(&path, "version = 9").unwrap();
+        let fixture = fixture.start();
+        fixture.wait_for(|status| status.mood == Mood::Problem);
+        fs::write(&path, good).unwrap();
+        fixture.worker.request(|_| {});
+        fixture.wait_for(|status| status.mood == Mood::Asleep);
+    }
+
+    #[test]
+    fn stopping_is_not_a_failure_but_quitting_leaves_the_run_due() {
+        let big = |fixture: &Fixture| {
+            let file = fs::File::create(fixture.folder.path().join("files/big")).unwrap();
+            file.set_len(2_000_000_000).unwrap();
+        };
+        let fixture = Fixture::new("files", "00:00").missed_a_run();
+        big(&fixture);
+        let fixture = fixture.start();
+        fixture.wait_for(|status| status.percent.is_some() || status.mood == Mood::Working);
+        fixture.worker.stop();
+        assert_eq!(fixture.wait_for(rests).mood, Mood::Asleep);
+        assert_eq!(fixture.records()[0].result, RunResult::Stopped);
+        assert!(fixture.notices.try_recv().is_err());
+
+        let mut fixture = Fixture::new("files", "00:00").missed_a_run();
+        big(&fixture);
+        fixture = fixture.start();
+        fixture.wait_for(|status| status.mood == Mood::Working);
+        fixture.worker.quit();
+        fixture.thread.take().unwrap().join().unwrap();
+        assert!(fixture.records().is_empty());
+        let left = fs::read_dir(fixture.folder.path().join("backups")).unwrap();
+        let left: Vec<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+        assert!(
+            !left
+                .iter()
+                .any(|name| name.to_string_lossy().ends_with(".partial")),
+            "{left:?}"
+        );
+    }
+}

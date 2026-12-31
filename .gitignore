@@ -2,6 +2,11 @@
 /target/
 *.profraw
 
+# Window of the app
+node_modules/
+/crates/sysel-app/gen/
+/crates/sysel-app/ui/dist/
+
 # Backups, keys and settings must never be committed
 *.age
 *.key

@@ -1,0 +1,78 @@
+//! What only Windows can answer or do.
+
+use tauri_winrt_notification::Toast;
+use windows_registry::CURRENT_USER;
+
+use super::worker::Notice;
+
+/// Name under which Windows knows the app. The same as in `tauri.conf.json`.
+const APP_ID: &str = "io.github.pjunak.sysel";
+
+/// Starts the app without its window.
+pub const IN_TRAY: &str = "--tray";
+
+type Result<T> = windows_registry::Result<T>;
+
+/// Whether a game, a film or a presentation fills the screen.
+#[allow(unsafe_code)]
+pub fn is_full_screen() -> bool {
+    use windows_sys::Win32::UI::Shell::{
+        QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+        SHQueryUserNotificationState,
+    };
+    let mut state = 0;
+    // SAFETY: The function only writes the state to the address that it is given,
+    // which is a local variable of the right type.
+    let result = unsafe { SHQueryUserNotificationState(&raw mut state) };
+    result == 0
+        && matches!(
+            state,
+            QUNS_BUSY | QUNS_PRESENTATION_MODE | QUNS_RUNNING_D3D_FULL_SCREEN
+        )
+}
+
+/// Whether the taskbar is light, so that the icon has to be dark.
+pub fn has_light_taskbar() -> bool {
+    CURRENT_USER
+        .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|key| key.get_u32("SystemUsesLightTheme"))
+        .is_ok_and(|light| light == 1)
+}
+
+/// Tells Windows the name to show above notifications.
+pub fn register_name() -> Result<()> {
+    CURRENT_USER
+        .create(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))?
+        .set_string("DisplayName", "Sysel")
+}
+
+/// What the user clicked on a notification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Click {
+    TryAgain,
+    Open,
+}
+
+/// Shows a notification.
+pub fn notify(
+    notice: &Notice,
+    clicked: impl Fn(Click) + Send + 'static,
+) -> tauri_winrt_notification::Result<()> {
+    const TRY_AGAIN: &str = "again";
+    let mut toast = Toast::new(APP_ID).title(&notice.title).text1(&notice.text);
+    if notice.failed {
+        toast = toast
+            .add_button("Try again", TRY_AGAIN)
+            .add_button("Details", "open");
+    }
+    toast
+        .on_activated(move |action| {
+            clicked(if action.as_deref() == Some(TRY_AGAIN) {
+                Click::TryAgain
+            } else {
+                Click::Open
+            });
+            Ok(())
+        })
+        .show()
+}

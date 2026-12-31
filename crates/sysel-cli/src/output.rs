@@ -3,6 +3,7 @@
 use std::io::{self, IsTerminal, Write};
 use std::time::{Duration, Instant};
 
+use sysel_core::disk::size_text as size;
 use sysel_core::{Note, Progress};
 
 /// A status line that is updated in place. Silent if the output is not a terminal.
@@ -63,35 +64,5 @@ pub fn notes(title: &str, total: u64, notes: &[Note]) {
     let hidden = total.saturating_sub(notes.len() as u64);
     if hidden > 0 {
         println!("  and {hidden} more");
-    }
-}
-
-/// A size for people, such as `1.4 GB`.
-pub fn size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["kB", "MB", "GB", "TB"];
-    if bytes < 1000 {
-        return format!("{bytes} B");
-    }
-    // Rounding is fine here: the result has one decimal place.
-    #[allow(clippy::cast_precision_loss)]
-    let mut value = bytes as f64 / 1000.0;
-    let mut unit = 0;
-    while value >= 999.95 && unit < UNITS.len() - 1 {
-        value /= 1000.0;
-        unit += 1;
-    }
-    format!("{value:.1} {}", UNITS[unit])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sizes_are_short() {
-        assert_eq!(size(999), "999 B");
-        assert_eq!(size(1_000), "1.0 kB");
-        assert_eq!(size(999_999), "1.0 MB");
-        assert_eq!(size(3_141_592_653), "3.1 GB");
     }
 }

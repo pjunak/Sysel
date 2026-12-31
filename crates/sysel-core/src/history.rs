@@ -55,6 +55,9 @@ pub enum RunResult {
         /// The first files that were saved, but not as well as they should be.
         #[serde(default)]
         warnings: Vec<Note>,
+        /// Why old backups could not be deleted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cleanup_error: Option<String>,
     },
     /// There is no new backup.
     Failed {
@@ -68,7 +71,12 @@ pub enum RunResult {
 impl From<&Result<Outcome>> for RunResult {
     fn from(result: &Result<Outcome>) -> Self {
         match result {
-            Ok(Outcome { backup, report, .. }) => Self::Done {
+            Ok(Outcome {
+                backup,
+                report,
+                cleanup_error,
+                ..
+            }) => Self::Done {
                 archive: backup.path.clone(),
                 size: backup.manifest.size,
                 files: report.files,
@@ -76,6 +84,7 @@ impl From<&Result<Outcome>> for RunResult {
                 skipped: report.skipped_total,
                 skipped_files: first(&report.skipped),
                 warnings: first(&report.warnings),
+                cleanup_error: cleanup_error.as_ref().map(ToString::to_string),
             },
             Err(Error::Cancelled) => Self::Stopped,
             Err(error) => Self::Failed {
