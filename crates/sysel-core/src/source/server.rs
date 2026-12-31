@@ -31,6 +31,8 @@ const AGENT: &str = include_str!("agent.py");
 
 /// Exit code of `ssh` for its own errors, such as a failed connection.
 const SSH_FAILED: i32 = 255;
+/// The same on Windows if the connection breaks later on.
+const SSH_BROKEN: i32 = -1;
 /// Exit code of a shell that cannot find a program.
 const NOT_FOUND: i32 = 127;
 /// Exit code of `agent.py` when trying again may help.
@@ -253,19 +255,24 @@ fn explain(server: &Server, status: ExitStatus, messages: &str) -> Error {
         messages.to_owned()
     };
     match status.code() {
-        Some(SSH_FAILED) if messages.contains("Host key verification failed") => {
+        Some(SSH_FAILED | SSH_BROKEN) if messages.contains("Host key verification failed") => {
             let port = server.port.map(|port| format!("-p {port} "));
             Error::HostKey {
                 command: format!("ssh {}{address}", port.unwrap_or_default()),
                 server: address,
             }
         }
-        Some(SSH_FAILED) if messages.contains("Permission denied") => {
+        Some(SSH_FAILED | SSH_BROKEN) if messages.contains("Permission denied") => {
             Error::SignIn { server: address }
         }
-        Some(SSH_FAILED) => Error::Unreachable {
+        // The `ssh` of Windows says nothing if the server refuses the connection.
+        Some(SSH_FAILED | SSH_BROKEN) => Error::Unreachable {
             server: address,
-            detail,
+            detail: if messages.is_empty() {
+                "it did not answer, or refused the connection".into()
+            } else {
+                detail
+            },
         },
         Some(NOT_FOUND) => Error::Source(format!("Python 3 is not installed on {address}")),
         Some(TEMPORARY) => Error::Incomplete(detail),
@@ -314,6 +321,29 @@ mod tests {
             ["--", "me@example.com", "python3 -I -"]
         );
         assert!(arguments.windows(2).any(|pair| pair == ["-p", "2222"]));
+    }
+
+    #[test]
+    fn only_trouble_with_the_connection_is_tried_again() {
+        /// The status of a program that ended with `code`.
+        fn ended(code: i32) -> ExitStatus {
+            #[cfg(unix)]
+            return std::os::unix::process::ExitStatusExt::from_raw((code & 0xff) << 8);
+            #[cfg(windows)]
+            return std::os::windows::process::ExitStatusExt::from_raw(code.cast_unsigned());
+        }
+        for (code, messages, temporary) in [
+            (255, "", true),
+            (-1, "Connection to example.com closed by remote host.", true),
+            (75, "a.txt became shorter while it was read", true),
+            (255, "me@example.com: Permission denied (publickey).", false),
+            (255, "Host key verification failed.", false),
+            (127, "python3: not found", false),
+            (1, "there is no folder /data", false),
+        ] {
+            let error = explain(&server(), ended(code), messages);
+            assert_eq!(error.is_temporary(), temporary, "{code}: {error}");
+        }
     }
 
     #[test]
