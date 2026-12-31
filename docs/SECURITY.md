@@ -12,7 +12,7 @@ it is meant to protect against, how, and where that ends.
 | Someone pretends to be the server | `ssh` accepts only a server whose identity the user has confirmed. Sysel never does this for the user. |
 | The transfer breaks, the disk fails | Every archive is checked for completeness and read back before it counts. |
 | A harmful archive or server | Restoring writes only inside a new folder, never replaces a file, never writes through a link, and refuses paths that lead elsewhere. |
-| A false update | Installed only if it is signed with the owner's key, for exactly the version that was announced. Changed files on GitHub are refused, and so is an old version passed off as new. |
+| A false update | Installed only when the user clicks, and only if it is signed with the owner's key, for exactly the version that was announced. A changed file is refused, and so is an old version passed off as new. |
 | Other users of the server | They cannot see what is backed up. Temporary snapshots are in a folder that only the owner can open. |
 
 ## What it does not protect against
@@ -30,10 +30,10 @@ it is meant to protect against, how, and where that ends.
   does not prove who wrote them. The checksum finds damage, not deliberate change.
 - **A server that has been taken over.** It can send false data. Older backups
   are the remedy.
-- **A stolen signing key.** Whoever has it, its password and the GitHub account can
-  send any program to installed copies. The key is only on the owner's computer, see
-  [RELEASING.md](RELEASING.md). Taking over the account alone endangers new users,
-  who download the installer from there, but not installed copies.
+- **A GitHub account that has been taken over.** The release workflow signs with a
+  key that GitHub stores as a secret, see [RELEASING.md](RELEASING.md). So whoever
+  controls the account can offer any program as an update. It reaches a computer
+  only when its user clicks Update now, but nothing in the app gives it away.
 - **The first download.** The installer has no certificate from Microsoft's list, so
   Windows warns about an unknown publisher. Download it only from the releases of
   this repository.

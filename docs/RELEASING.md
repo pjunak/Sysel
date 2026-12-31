@@ -3,13 +3,13 @@
 A release is a Windows installer that is signed, so that installed copies can
 update themselves safely. Only the owner of the repository makes one.
 
-GitHub builds the installer, but the owner signs it on their own computer. So
-taking over the GitHub account is not enough to send a program to installed copies.
+GitHub builds and signs the installer. Installed copies only announce a new version,
+and their users decide when to install it.
 
 ## Once: the signing key
 
 Whoever has this key can sign a program that installed copies accept. Create it
-yourself, and give it to nobody, not to GitHub either.
+yourself, and give it to nobody but GitHub, which stores it as a secret.
 
 1. In `crates/sysel-app/ui`, after `npm ci`, create it outside of the repository.
    It asks for a password. Choose a long one.
@@ -23,6 +23,14 @@ yourself, and give it to nobody, not to GitHub either.
    then has to install the next version by hand.
 3. Put the content of `sysel.key.pub` into `pubkey` in
    `crates/sysel-app/tauri.conf.json` and commit that. It is not a secret.
+4. On GitHub, under Settings, Environments, create `release` and limit it to tags
+   that match `v*`. Then nothing but a release can read its secrets.
+5. Give it the key and the password. The second command asks for the password:
+
+   ```powershell
+   Get-Content -Raw C:\path\of\your\choice\sysel.key | gh secret set TAURI_SIGNING_PRIVATE_KEY --env release
+   gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --env release
+   ```
 
 Without `pubkey`, the app still builds and installs, but never looks for updates,
 and the workflow refuses to draft a release.
@@ -34,16 +42,9 @@ and the workflow refuses to draft a release.
 2. Push the commit, then a tag for it: `git tag v0.2.0` and
    `git push origin v0.2.0`.
 3. [The workflow](../.github/workflows/release.yml) checks everything again, builds
-   the installer and makes a draft that nobody else sees.
+   the installer, signs it and makes a draft that nobody else sees.
 4. Install it from the draft and make a backup with it.
-5. Sign it. This needs the [GitHub command line](https://cli.github.com), and asks
-   for the password of the key:
-
-   ```sh
-   node .github/sign.mjs v0.2.0 C:\path\of\your\choice\sysel.key
-   ```
-
-6. Edit the notes and publish the draft. **Installed copies find it from that
+5. Edit the notes and publish the draft. **Installed copies find it from that
    moment on.**
 
 To withdraw a version, publish a newer one. Installed copies never go back to an

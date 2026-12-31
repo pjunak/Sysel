@@ -21,7 +21,6 @@ export interface AppSettings {
   notify_failure: boolean;
   notify_success: boolean;
   look_for_updates: boolean;
-  install_updates: boolean;
   updates_wait_for_full_screen: boolean;
 }
 

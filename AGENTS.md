@@ -22,9 +22,10 @@ keep that safe first, then favour simple, clear code.
 - Never write an unencrypted archive for a job that asks for encryption.
 - The recovery key is stored only locked with the user's password. The open key and
   the password never get into the settings, a log, an error or a command line.
-- An update is installed only if it is signed for exactly the version announced,
-  and never while a backup, a restore or a trial is running. The signing key
-  stays on the owner's computer: never ask for it, or put it on GitHub.
+- An update is installed only when the user clicks, only if it is signed for
+  exactly the version announced, and never while a backup, a restore or a trial is
+  running. The owner has the signing key, and GitHub has it as a secret for the
+  release workflow: never ask for it, show it, or use it anywhere else.
 - Never accept an SSH host key, or switch off a check, on the user's behalf.
 - What could not be backed up is always reported.
 - Old backups must stay readable. Change a format only with a new version number.

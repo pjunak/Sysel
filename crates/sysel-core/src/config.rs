@@ -78,10 +78,7 @@ pub struct App {
     pub notify_success: bool,
     /// Ask once a day whether there is a new version of Sysel.
     pub look_for_updates: bool,
-    /// Install new versions while nothing else happens, without asking.
-    pub install_updates: bool,
-    /// Neither install nor announce a new version while a full-screen program is
-    /// running.
+    /// Do not announce a new version while a full-screen program is running.
     pub updates_wait_for_full_screen: bool,
 }
 
@@ -92,7 +89,6 @@ impl Default for App {
             notify_failure: true,
             notify_success: false,
             look_for_updates: true,
-            install_updates: false,
             updates_wait_for_full_screen: true,
         }
     }

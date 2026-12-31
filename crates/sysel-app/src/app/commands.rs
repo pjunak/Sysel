@@ -627,7 +627,7 @@ pub async fn look_for_update(updates: State<'_, Updates>) -> Answer<updates::Sta
 /// Installs the update. It answers only if that fails.
 #[tauri::command]
 pub async fn install_update(updates: State<'_, Updates>) -> Answer<()> {
-    updates.install(system::IN_WINDOW).await
+    updates.install().await
 }
 
 #[tauri::command]

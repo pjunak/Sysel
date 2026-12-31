@@ -80,11 +80,11 @@ as it does with a settings file that was edited by hand.
 ## Updates
 
 Once a day, `updates` reads `latest.json` from the newest release on GitHub. That
-only announces a version, and the user decides, or has allowed it once for all.
+only announces a version. Nothing is installed until the user clicks Update now.
 Then the installer is downloaded, its signature is checked, `Worker::hold` keeps
 backups from starting, and the app ends. The installer replaces the program and
 starts it again. Settings, history and backups are not in its folder. Unless the
-user says otherwise, an update and the message about it wait while a full-screen
+user says otherwise, the message about a new version waits while a full-screen
 program is running.
 
 Only a copy from the installer does this, and only if `pubkey` in

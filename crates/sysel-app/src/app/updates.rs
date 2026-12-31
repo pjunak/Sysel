@@ -1,4 +1,4 @@
-//! Looks for new versions of Sysel and installs them.
+//! Looks for new versions of Sysel, and installs one when the user says so.
 //!
 //! The installer comes from GitHub. It is started only if it was signed with the
 //! key whose public half is in `tauri.conf.json`, for exactly the version that was
@@ -107,9 +107,9 @@ impl Updates {
         Ok(())
     }
 
-    /// Installs the version that was found. If that works, it ends the app, and the
-    /// installer starts the new one with `option`.
-    pub async fn install(&self, option: &str) -> Answer<()> {
+    /// Installs the version that was found. Only the user starts this. If it works,
+    /// it ends the app, and the installer starts the new one with its window.
+    pub async fn install(&self) -> Answer<()> {
         const BUSY: &str = "Sysel is busy right now. Update when it is done.";
         if self.found().is_none() {
             return Err("There is no update to install.".into());
@@ -122,7 +122,7 @@ impl Updates {
         let updater = self.0.app.updater_builder().timeout(PATIENCE);
         let failed = |e| failed("Nothing has changed, because the update failed", &e);
         let update = async {
-            let updater = updater.installer_arg(option).build()?;
+            let updater = updater.installer_arg(system::IN_WINDOW).build()?;
             updater.check().await
         }
         .await
@@ -183,12 +183,9 @@ impl Updates {
                     // Whoever has the window open can see it there.
                     && !window::is_open(&self.0.app)
                     && may_disturb(&config.app, system::is_full_screen())
+                    && self.0.worker.is_news(&version)
                 {
-                    if config.app.install_updates {
-                        self.install_by_itself();
-                    } else if self.0.worker.is_news(&version) {
-                        self.announce(&version);
-                    }
+                    self.announce(&version);
                 }
             }
             thread::sleep(TICK);
@@ -205,17 +202,6 @@ impl Updates {
         LOOK_AGAIN
     }
 
-    fn install_by_itself(&self) {
-        if self.0.worker.is_busy() {
-            return;
-        }
-        if let Err(error) = tauri::async_runtime::block_on(self.install(system::IN_TRAY)) {
-            eprintln!("Warning: {error}");
-            // Not again before the next look, or it would go on all day.
-            *self.found() = None;
-        }
-    }
-
     fn announce(&self, version: &str) {
         let app = self.0.app.clone();
         let shown = system::tell(
@@ -229,7 +215,7 @@ impl Updates {
     }
 }
 
-/// Whether an update may show itself now, or restart the app.
+/// Whether a message about an update may appear now.
 fn may_disturb(settings: &App, full_screen: bool) -> bool {
     !(full_screen && settings.updates_wait_for_full_screen)
 }
@@ -244,7 +230,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn updates_leave_a_game_alone_unless_the_user_says_otherwise() {
+    fn a_message_about_an_update_waits_for_a_game_unless_the_user_says_otherwise() {
         let mut settings = App::default();
         assert!(may_disturb(&settings, false));
         assert!(!may_disturb(&settings, true));

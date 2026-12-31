@@ -30,20 +30,15 @@ export function UpdateSettings(props: {
         onChange={(look_for_updates) => props.onChange({ look_for_updates })}
       />
       <Check
-        label="Install updates by itself while asleep"
-        checked={props.app.install_updates}
-        onChange={(install_updates) => props.onChange({ install_updates })}
-      />
-      <Check
-        label="Hold updates while a full-screen game or film is running"
-        hint="Messages about new versions wait too."
+        label="Hold messages about updates while a full-screen game or film is running"
         checked={props.app.updates_wait_for_full_screen}
         onChange={(updates_wait_for_full_screen) =>
           props.onChange({ updates_wait_for_full_screen })
         }
       />
       <p className="muted">
-        An update never interrupts a backup. Your settings and backups stay as they are.
+        Sysel only tells you about a new version. It installs one when you choose Update now,
+        and never during a backup.
       </p>
     </>
   );
