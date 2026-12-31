@@ -190,6 +190,48 @@ print(sqlite3.connect(sys.argv[1]).execute('select x from t').fetchone()[0])",
 }
 
 #[test]
+fn reading_a_database_leaves_nothing_next_to_it() {
+    let fixture = Fixture::new();
+    // Closed properly, so there is no log. Reading it would create one.
+    python(
+        "import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute('pragma journal_mode=wal')
+db.execute('create table t (x)')
+db.execute('insert into t values (42)')
+db.commit()
+db.close()",
+        &fixture.path("data/app.db"),
+    );
+    let names = || {
+        let entries = fs::read_dir(fixture.path("data")).unwrap();
+        let mut names: Vec<_> = entries.map(|entry| entry.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(), ["app.db", "hello.txt"]);
+
+    let outcome = fixture.backup_now().unwrap();
+    assert_eq!(outcome.report.databases, 1);
+    assert_eq!(outcome.report.warnings, []);
+    assert_eq!(names(), ["app.db", "hello.txt"]);
+    fixture.assert_home_is_clean();
+}
+
+#[test]
+fn without_snapshots_nothing_is_written_on_the_server() {
+    let mut fixture = Fixture::new();
+    fixture.options = "sqlite_snapshots = false".into();
+    let home = fixture.path("home");
+    // Creating anything in it would fail, and so would the backup.
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o500)).unwrap();
+    fixture.ssh(&format!("export TMPDIR=/nowhere\n{WORKING_SSH}"));
+    let outcome = fixture.backup_now().unwrap();
+    assert_eq!(outcome.report.files, 1);
+    fixture.assert_home_is_clean();
+}
+
+#[test]
 fn a_damaged_database_is_copied_as_it_is_with_a_warning() {
     let fixture = Fixture::new();
     let contents = [b"SQLite format 3\0".as_slice(), &[0xff; 5000]].concat();

@@ -13,6 +13,7 @@ Sysel puts one line before this file: REQUEST = "<base64 of a JSON object>".
 """
 
 import base64
+import contextlib
 import errno
 import io
 import json
@@ -310,10 +311,18 @@ def take_snapshot(database, snapshot, scratch):
 
     remove(snapshot)
     try:
-        copy_with_sqlite(sqlite3, database, snapshot, read_only=True)
+        done = leaves_no_trace(database)
+        if done:
+            copy_with_sqlite(sqlite3, database, snapshot, read_only=True)
     except sqlite3.OperationalError:
         # Reading a live database can need write access next to it, which we lack
-        # for one that belongs to another user. Snapshot a stable copy instead.
+        # for one that belongs to another user.
+        done = False
+    except (OSError, sqlite3.Error) as error:
+        return str(error)
+
+    if not done:
+        # Snapshot a stable copy instead.
         stable = os.path.join(scratch, "copy")
         try:
             if not copy_while_unchanged(database, stable):
@@ -325,8 +334,6 @@ def take_snapshot(database, snapshot, scratch):
         finally:
             for end in ("",) + SQLITE_COMPANIONS:
                 remove(stable + end)
-    except (OSError, sqlite3.Error) as error:
-        return str(error)
 
     connection = sqlite3.connect(snapshot)
     try:
@@ -336,6 +343,17 @@ def take_snapshot(database, snapshot, scratch):
         return str(error)
     finally:
         connection.close()
+
+
+def leaves_no_trace(database):
+    """Whether SQLite can read a database without creating files next to it.
+
+    One with a write-ahead log needs `-wal` and `-shm`. If no program has it open,
+    they are missing, and SQLite would create them and leave them there.
+    """
+    with open(database, "rb") as file:
+        versions = file.read(20)[18:]
+    return 2 not in versions or all(os.path.exists(database + end) for end in ("-wal", "-shm"))
 
 
 def copy_with_sqlite(sqlite3, source, target, read_only):
@@ -353,11 +371,12 @@ def copy_with_sqlite(sqlite3, source, target, read_only):
 
 
 def copy_while_unchanged(database, target):
-    """Copies a database and its log, making sure that neither changed meanwhile."""
+    """Copies a database and its logs, making sure that none changed meanwhile."""
+    ends = ("", "-wal", "-journal")
 
     def state():
         result = []
-        for end in ("", "-wal"):
+        for end in ends:
             try:
                 info = os.stat(database + end)
                 result.append((info.st_size, info.st_mtime_ns))
@@ -367,7 +386,7 @@ def copy_while_unchanged(database, target):
 
     for _ in range(20):
         before = state()
-        for end in ("", "-wal"):
+        for end in ends:
             remove(target + end)
             try:
                 shutil.copyfile(database + end, target + end)
@@ -418,8 +437,11 @@ def main(request, output):
     if request["before"]:
         run_before(request["before"])
 
-    with private_folder() as scratch:
-        scratch = os.path.realpath(scratch)
+    # Without snapshots, nothing at all is written on the server.
+    snapshots = request["sqlite_snapshots"]
+    with private_folder() if snapshots else contextlib.nullcontext() as scratch:
+        if scratch is not None:
+            scratch = os.path.realpath(scratch)
         with tarfile.open(
             fileobj=output,
             mode="w|",
@@ -427,8 +449,7 @@ def main(request, output):
             encoding="utf-8",
             errors="surrogateescape",
         ) as tar:
-            snapshots = scratch if request["sqlite_snapshots"] else None
-            archive = Archive(tar, root, request["exclude"], snapshots)
+            archive = Archive(tar, root, request["exclude"], scratch)
             archive.add_folder()
             archive.add_report()
     output.flush()
