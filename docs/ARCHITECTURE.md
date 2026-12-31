@@ -37,10 +37,11 @@ not happen.
 | `schedule` | When the next run is due. Pure calculation |
 | `retention` | Which backups to keep. Pure calculation |
 | `job` | One run from start to finish |
-| `source` | Turns a folder into a tar stream: `local`, or `server` with `agent.py` |
+| `source` | Turns a folder into a tar stream, or adds up its sizes: `local`, or `server` with `agent.py` |
 | `inspect` | Checks a tar stream while copying it |
-| `archive` | Archive files: names, manifests, writing, checking, restoring |
-| `crypto` | Keys and encryption |
+| `archive` | Archive files: names, manifests, locked keys, pinning, writing, checking, restoring |
+| `crypto` | Keys, the password and encryption |
+| `disk` | Free space |
 | `history` | Log of past runs |
 | `report` | What the source says about its files |
 
@@ -66,7 +67,8 @@ arrived.
 
 **Files that cannot be read do not stop a backup.** One locked file should not
 cost all the others. They are counted and named, and the interface must show
-them. A folder without a single readable file is an error, since it usually
+them. If the disk fails in the middle of a file, zeros take the place of the rest,
+and the file is reported too. A folder without a single readable file is an error, since it usually
 means that a drive is missing.
 
 **Retention counts backups, not age.** If backups fail for two months, the last

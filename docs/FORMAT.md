@@ -52,7 +52,7 @@ so its presence proves that the archive is complete:
 | `version` | `1` |
 | `files` | Number of regular files, without the report |
 | `databases` | How many of them are database snapshots |
-| `skipped_total` | Files and folders that could not be read |
+| `skipped_total` | Files and folders that could not be read, or only in part. The rest of such a file is zeros |
 | `skipped` | The first 200 of those, each with `path` and `reason` |
 | `warnings` | Files that were saved, but not as a snapshot or without their date, in the same form |
 
@@ -71,7 +71,7 @@ A database snapshot has the path of the original and already includes its `-wal`
 | `size`, `sha256` | Size and SHA-256 of the archive file |
 | `content_size` | Size of the tar inside |
 | `files`, `databases`, `skipped` | Counts from the report |
-| `pinned` | If `true`, Sysel never deletes this backup |
+| `pinned` | If `true`, Sysel never deletes this backup. `sysel pin` sets it |
 
 The archive can be opened without the manifest. Sysel does not list such an
 archive as a backup, and never deletes it.

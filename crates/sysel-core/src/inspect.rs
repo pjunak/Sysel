@@ -4,9 +4,12 @@
 //! archive, so a transfer that was cut off or got mixed up with other output is
 //! noticed before the backup counts as finished.
 
+use std::cell::RefCell;
 use std::io::{self, Read, Write};
 
 use crate::cancel::CancelToken;
+use crate::files::printable;
+use crate::progress::{OnProgress, Progress};
 use crate::report::{REPORT_NAME, REPORT_VERSION, Report};
 use crate::{Error, Result};
 
@@ -30,23 +33,24 @@ impl Visitor for Ignore {
 
 /// Copies `input` to `output` and returns the report found at its end.
 ///
-/// `on_bytes` is told the running total.
 pub(crate) fn copy_and_check(
     input: &mut dyn Read,
     output: &mut dyn Write,
     visitor: &mut impl Visitor,
     cancel: &CancelToken,
-    on_bytes: &mut dyn FnMut(u64),
+    progress: OnProgress<'_>,
 ) -> Result<Report> {
+    let folder = RefCell::new(String::new());
     let mut tee = Tee {
         input,
         output,
         cancel,
-        on_bytes,
+        progress,
+        folder: &folder,
         copied: 0,
         write_error: None,
     };
-    let result = read_archive(&mut tee, visitor);
+    let result = read_archive(&mut tee, &folder, visitor);
     // Being stopped or a full disk also shows up as a read error in the archive
     // reader. Report the real cause.
     if let Some(source) = tee.write_error {
@@ -59,7 +63,11 @@ pub(crate) fn copy_and_check(
     result
 }
 
-fn read_archive(tee: &mut Tee<'_>, visitor: &mut impl Visitor) -> Result<Report> {
+fn read_archive(
+    tee: &mut Tee<'_>,
+    folder: &RefCell<String>,
+    visitor: &mut impl Visitor,
+) -> Result<Report> {
     let broken = |e: io::Error| Error::Incomplete(e.to_string());
 
     let mut archive = tar::Archive::new(&mut *tee);
@@ -74,6 +82,7 @@ fn read_archive(tee: &mut Tee<'_>, visitor: &mut impl Visitor) -> Result<Report>
             report = Some(read_report(&mut entry)?);
         } else {
             files += u64::from(entry.header().entry_type().is_file());
+            enter(&mut folder.borrow_mut(), &entry.path_bytes());
             visitor.visit(&mut entry)?;
         }
     }
@@ -87,6 +96,18 @@ fn read_archive(tee: &mut Tee<'_>, visitor: &mut impl Visitor) -> Result<Report>
         )));
     }
     Ok(report)
+}
+
+/// Remembers which of the folders at the top `path` is in.
+fn enter(folder: &mut String, path: &[u8]) {
+    let mut parts = path.splitn(2, |&byte| byte == b'/');
+    let top = match (parts.next(), parts.next()) {
+        (Some(top), Some(_)) => top,
+        _ => b"",
+    };
+    if folder.as_bytes() != top {
+        *folder = printable(&String::from_utf8_lossy(top));
+    }
 }
 
 fn read_report(entry: &mut impl Read) -> Result<Report> {
@@ -132,7 +153,8 @@ struct Tee<'a> {
     input: &'a mut dyn Read,
     output: &'a mut dyn Write,
     cancel: &'a CancelToken,
-    on_bytes: &'a mut dyn FnMut(u64),
+    progress: OnProgress<'a>,
+    folder: &'a RefCell<String>,
     copied: u64,
     write_error: Option<io::Error>,
 }
@@ -148,7 +170,10 @@ impl Read for Tee<'_> {
             return Err(io::Error::other("the archive could not be written"));
         }
         self.copied += read as u64;
-        (self.on_bytes)(self.copied);
+        (self.progress)(Progress::Copying {
+            bytes: self.copied,
+            folder: &self.folder.borrow(),
+        });
         Ok(read)
     }
 }
@@ -198,6 +223,20 @@ mod tests {
         let mut original = archive(1);
         original.extend([0; 10_240]); // Python's tarfile pads generously.
         assert_eq!(copy(&original).unwrap(), original);
+    }
+
+    #[test]
+    fn the_progress_names_the_folder_at_the_top() {
+        let mut folder = String::new();
+        for (path, expected) in [
+            ("music/", "music"),
+            ("music/a/b.txt", "music"),
+            ("loose.txt", ""),
+            ("wiki/x", "wiki"),
+        ] {
+            enter(&mut folder, path.as_bytes());
+            assert_eq!(folder, expected, "{path}");
+        }
     }
 
     #[test]

@@ -16,6 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use sysel_core::crypto::RecoveryKey;
+use sysel_core::source::measure;
 use sysel_core::{CancelToken, Config, Error, Outcome, Result, Run, archive};
 use tempfile::TempDir;
 
@@ -56,8 +57,8 @@ impl Fixture {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
     }
 
-    fn backup(&self, cancel: &CancelToken) -> Result<Outcome> {
-        let config = Config::from_toml(&format!(
+    fn config(&self) -> Result<Config> {
+        Config::from_toml(&format!(
             r#"
             version = 1
             public_key = "{key}"
@@ -77,7 +78,11 @@ impl Fixture {
             key = self.key.public_key(),
             base = self.folder.path().display(),
             options = self.options,
-        ))?;
+        ))
+    }
+
+    fn backup(&self, cancel: &CancelToken) -> Result<Outcome> {
+        let config = self.config()?;
         Run {
             config: &config,
             job: config.job("apps")?,
@@ -212,6 +217,27 @@ fn the_command_to_run_first_cannot_disturb_the_archive() {
         error.contains("broken") && error.contains("exit code 3"),
         "{error}"
     );
+}
+
+#[test]
+fn sizes_are_added_up_without_reading_or_running_anything() {
+    let mut fixture = Fixture::new();
+    fixture.options = "exclude = [\"cache\"]\nbefore = \"exit 3\"".into();
+    let data = fixture.path("data");
+    fs::create_dir_all(data.join("sub/deep")).unwrap();
+    fs::create_dir(data.join("cache")).unwrap();
+    fs::write(data.join("sub/deep/file"), [1; 1000]).unwrap();
+    fs::write(data.join("cache/junk"), [1; 1000]).unwrap();
+
+    let config = fixture.config().unwrap();
+    let source = &config.job("apps").unwrap().source;
+    let sizes = measure(&config, source, &fixture.path("ssh"), &CancelToken::new()).unwrap();
+    // `hello.txt` has 5 bytes.
+    assert_eq!((sizes.bytes, sizes.files, sizes.unreadable), (1005, 2, 0));
+    assert_eq!(sizes.folders.len(), 1);
+    assert_eq!(sizes.folders[0].name, "sub");
+    assert_eq!(sizes.folders[0].bytes, 1000);
+    fixture.assert_home_is_clean();
 }
 
 #[test]

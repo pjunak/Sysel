@@ -25,6 +25,9 @@ pub struct Restored {
     pub files: u64,
     /// Entries that this computer cannot hold, with the reason for each.
     pub skipped: Vec<Note>,
+    /// What the archive says about itself, including files that were missing or
+    /// incomplete when it was made.
+    pub report: Report,
 }
 
 /// Checks that an archive is undamaged.
@@ -82,7 +85,8 @@ pub fn restore(
         links: Vec::new(),
         result: Restored::default(),
     };
-    read_through(archive, key, &mut io::sink(), &mut unpack, cancel, progress)?;
+    unpack.result.report =
+        read_through(archive, key, &mut io::sink(), &mut unpack, cancel, progress)?;
     unpack.create_links()?;
     Ok(unpack.result)
 }
@@ -133,10 +137,7 @@ fn read_through(
         (false, _) => Box::new(file),
     };
     let mut tar = zstd::Decoder::new(compressed).map_err(failed)?;
-    copy_and_check(&mut tar, output, visitor, cancel, &mut |bytes| {
-        progress(Progress::Copying { bytes });
-    })
-    .map_err(|error| match error {
+    copy_and_check(&mut tar, output, visitor, cancel, progress).map_err(|error| match error {
         // The transfer was complete when the archive was made.
         Error::Incomplete(detail) => Error::Damaged(detail),
         other => other,

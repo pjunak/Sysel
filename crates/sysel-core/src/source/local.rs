@@ -14,6 +14,7 @@ use crate::cancel::CancelToken;
 use crate::files::comparable;
 use crate::progress::{OnProgress, Progress};
 use crate::report::{REPORT_NAME, REPORT_VERSION, Report};
+use crate::source::{FolderSize, Sizes};
 use crate::{Error, Result};
 
 /// How much of a file is read before the archive announces it.
@@ -30,22 +31,16 @@ pub(super) fn write_tar(
     cancel: &CancelToken,
     progress: OnProgress<'_>,
 ) -> Result<Report> {
-    // On Windows this also turns the path into the form that has no length limit.
-    let root =
-        fs::canonicalize(root).map_err(|e| Error::Source(format!("{}: {e}", root.display())))?;
-    fs::read_dir(&root).map_err(|e| Error::Source(format!("{}: {e}", root.display())))?;
-
+    let root = open_root(root)?;
     progress(Progress::Starting);
     let mut walk = Walk {
         root,
-        exclude: exclude
-            .iter()
-            .map(|path| comparable(Path::new(path)))
-            .collect(),
+        exclude: exclusions(exclude),
         tar: tar::Builder::new(Counter {
             output,
             progress,
             bytes: 0,
+            folder: String::new(),
         }),
         cancel,
         report: Report {
@@ -55,6 +50,65 @@ pub(super) fn write_tar(
     };
     walk.add_folder(Path::new(""))?;
     walk.finish()
+}
+
+/// Adds up the sizes of everything in `root` except `exclude`.
+pub(super) fn measure(root: &Path, exclude: &[String], cancel: &CancelToken) -> Result<Sizes> {
+    let root = open_root(root)?;
+    let exclude = exclusions(exclude);
+    let mut sizes = Sizes::default();
+    // Folders still to look at, each with its place in `sizes.folders`.
+    let mut waiting = vec![(PathBuf::new(), None)];
+    while let Some((relative, top)) = waiting.pop() {
+        cancel.check()?;
+        let Ok(entries) = fs::read_dir(root.join(&relative)) else {
+            sizes.unreadable += 1;
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = relative.join(entry.file_name());
+            let Ok(metadata) = entry.metadata() else {
+                continue; // Removed a moment ago.
+            };
+            if metadata.is_symlink() || exclude.contains(&comparable(&path)) {
+                continue;
+            }
+            if metadata.is_dir() {
+                let top = top.unwrap_or_else(|| {
+                    sizes.folders.push(FolderSize {
+                        name: slashed(&path),
+                        ..FolderSize::default()
+                    });
+                    sizes.folders.len() - 1
+                });
+                waiting.push((path, Some(top)));
+            } else if metadata.is_file() {
+                sizes.bytes += metadata.len();
+                sizes.files += 1;
+                if let Some(folder) = top.and_then(|top| sizes.folders.get_mut(top)) {
+                    folder.bytes += metadata.len();
+                    folder.files += 1;
+                }
+            }
+        }
+    }
+    Ok(sizes)
+}
+
+/// Checks that the folder is there and can be read.
+fn open_root(root: &Path) -> Result<PathBuf> {
+    let failed = |e| Error::Source(format!("{}: {e}", root.display()));
+    // On Windows this also turns the path into the form that has no length limit.
+    let root = fs::canonicalize(root).map_err(failed)?;
+    fs::read_dir(&root).map_err(failed)?;
+    Ok(root)
+}
+
+fn exclusions(paths: &[String]) -> Vec<PathBuf> {
+    paths
+        .iter()
+        .map(|path| comparable(Path::new(path)))
+        .collect()
 }
 
 struct Walk<'a> {
@@ -107,9 +161,15 @@ impl Walk<'_> {
             self.report.skip(slashed(path), "links are not followed");
             Ok(())
         } else if metadata.is_dir() {
+            if path.components().nth(1).is_none() {
+                self.tar.get_mut().folder = slashed(path);
+            }
             self.append(path, &metadata, io::empty())?;
             self.add_folder(path)
         } else if metadata.is_file() {
+            if path.components().nth(1).is_none() {
+                self.tar.get_mut().folder.clear();
+            }
             self.add_file(path)
         } else {
             Ok(()) // Sockets, pipes and devices have no contents to save.
@@ -132,9 +192,13 @@ impl Walk<'_> {
         });
         match opened {
             Ok((contents, metadata)) if metadata.is_file() => {
-                let contents = ExactReader::new(contents, metadata.len(), self.cancel);
-                self.append(path, &metadata, contents)?;
+                let mut contents = ExactReader::new(contents, metadata.len(), self.cancel);
+                self.append(path, &metadata, &mut contents)?;
                 self.report.files += 1;
+                if let Some(problem) = contents.problem {
+                    self.report
+                        .skip(slashed(path), format!("saved only in part: {problem}"));
+                }
             }
             Ok(_) => {} // Replaced by something else a moment ago.
             Err(error) => self.skip(path, &error),
@@ -160,10 +224,8 @@ impl Walk<'_> {
         let result = self.tar.append_data(&mut header, path, data);
         // Being stopped also shows up as a read error. Report the real cause.
         self.cancel.check()?;
-        result.map_err(|error| match error.downcast::<ReadFailed>() {
-            Ok(failed) => {
-                Error::Incomplete(format!("{} changed or failed: {failed}", slashed(path)))
-            }
+        result.map_err(|error| match error.downcast::<BecameShorter>() {
+            Ok(problem) => Error::Incomplete(format!("{}: {problem}", slashed(path))),
             Err(source) => cannot_write(source),
         })
     }
@@ -229,17 +291,20 @@ fn slashed(path: &Path) -> String {
 
 /// Marks an error as coming from the file, not from the archive.
 #[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-struct ReadFailed(String);
+#[error("it became shorter while it was read")]
+struct BecameShorter;
 
 /// Reads as many bytes as the archive was told to expect.
 ///
 /// A file that grows is cut at the size it had. One that shrinks would corrupt
-/// the archive, so it is an error.
+/// the archive, so it is an error. If the disk fails, zeros take the place of the
+/// rest, since trying again would not help and the other files still matter.
 struct ExactReader<'a, R> {
     file: R,
     remaining: u64,
     cancel: &'a CancelToken,
+    /// Why the rest of the file could not be read.
+    problem: Option<String>,
 }
 
 impl<'a, R: Read> ExactReader<'a, R> {
@@ -248,6 +313,7 @@ impl<'a, R: Read> ExactReader<'a, R> {
             file,
             remaining: size,
             cancel,
+            problem: None,
         }
     }
 }
@@ -260,11 +326,24 @@ impl<R: Read> Read for ExactReader<'_, R> {
         if self.cancel.is_cancelled() {
             return Err(io::Error::other("stopped"));
         }
-        let read = match (&mut self.file).take(self.remaining).read(buffer) {
-            Ok(0) => return Err(io::Error::other(ReadFailed("it became shorter".into()))),
-            Ok(read) => read,
+        let wanted = usize::try_from(self.remaining).map_or(buffer.len(), |n| n.min(buffer.len()));
+        let buffer = &mut buffer[..wanted];
+        let read = if self.problem.is_some() {
+            Ok(0)
+        } else {
+            self.file.read(buffer)
+        };
+        let read = match read {
+            Ok(0) if self.problem.is_none() => return Err(io::Error::other(BecameShorter)),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => return Err(e),
-            Err(e) => return Err(io::Error::other(ReadFailed(e.to_string()))),
+            Ok(read) if read > 0 => read,
+            failed => {
+                if let Err(e) = failed {
+                    self.problem = Some(e.to_string());
+                }
+                buffer.fill(0);
+                buffer.len()
+            }
         };
         self.remaining -= read as u64;
         Ok(read)
@@ -276,13 +355,18 @@ struct Counter<'a> {
     output: &'a mut dyn Write,
     progress: OnProgress<'a>,
     bytes: u64,
+    /// The folder at the top that is being read.
+    folder: String,
 }
 
 impl Write for Counter<'_> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         let written = self.output.write(data)?;
         self.bytes += written as u64;
-        (self.progress)(Progress::Copying { bytes: self.bytes });
+        (self.progress)(Progress::Copying {
+            bytes: self.bytes,
+            folder: &self.folder,
+        });
         Ok(written)
     }
 
@@ -338,6 +422,44 @@ mod tests {
     }
 
     #[test]
+    fn sizes_and_progress_go_by_the_folders_at_the_top() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("music/songs")).unwrap();
+        fs::create_dir_all(root.path().join("wiki/deep")).unwrap();
+        fs::write(root.path().join("a.txt"), "1").unwrap();
+        fs::write(root.path().join("music/songs/x"), "22222").unwrap();
+        fs::write(root.path().join("wiki/b"), "333").unwrap();
+        fs::write(root.path().join("wiki/deep/c"), "4444").unwrap();
+
+        let exclude = ["music/songs".to_owned()];
+        let sizes = measure(root.path(), &exclude, &CancelToken::new()).unwrap();
+        assert_eq!((sizes.bytes, sizes.files, sizes.unreadable), (8, 3, 0));
+        let folder = |name: &str| {
+            let found = sizes.folders.iter().find(|folder| folder.name == name);
+            found.map(|folder| (folder.bytes, folder.files))
+        };
+        assert_eq!(folder("music"), Some((0, 0)));
+        assert_eq!(folder("wiki"), Some((7, 2)));
+
+        let mut seen = Vec::new();
+        write_tar(
+            root.path(),
+            &[],
+            &mut io::sink(),
+            &CancelToken::new(),
+            &mut |progress| {
+                if let Progress::Copying { folder, .. } = progress
+                    && seen.last().is_none_or(|last| last != folder)
+                {
+                    seen.push(folder.to_owned());
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(seen, ["", "music", "wiki"]);
+    }
+
+    #[test]
     fn very_long_paths_are_kept() {
         let root = tempfile::tempdir().unwrap();
         let folder = "a-rather-long-folder-name/".repeat(12);
@@ -368,7 +490,28 @@ mod tests {
         let error = ExactReader::new(file, 10, &CancelToken::new())
             .read(&mut [0; 10])
             .unwrap_err();
-        assert!(error.downcast::<ReadFailed>().is_ok());
+        assert!(error.downcast::<BecameShorter>().is_ok());
+    }
+
+    #[test]
+    fn what_a_failing_disk_cannot_read_becomes_zeros() {
+        /// Fails after the first bytes, like a disk with a bad spot.
+        struct BadSpot(bool);
+        impl Read for BadSpot {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                if std::mem::replace(&mut self.0, true) {
+                    return Err(io::Error::other("bad spot"));
+                }
+                buffer[..3].fill(b'x');
+                Ok(3)
+            }
+        }
+        let cancel = CancelToken::new();
+        let mut reader = ExactReader::new(BadSpot(false), 10, &cancel);
+        let mut contents = Vec::new();
+        reader.read_to_end(&mut contents).unwrap();
+        assert_eq!(contents, b"xxx\0\0\0\0\0\0\0");
+        assert_eq!(reader.problem.as_deref(), Some("bad spot"));
     }
 
     #[test]
@@ -383,7 +526,7 @@ mod tests {
             &mut io::sink(),
             &cancel,
             &mut |progress| {
-                if let Progress::Copying { bytes } = progress {
+                if let Progress::Copying { bytes, .. } = progress {
                     copied = bytes;
                     cancel.cancel();
                 }

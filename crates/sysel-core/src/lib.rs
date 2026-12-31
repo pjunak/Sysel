@@ -11,6 +11,7 @@ pub mod archive;
 mod cancel;
 pub mod config;
 pub mod crypto;
+pub mod disk;
 mod error;
 mod files;
 pub mod history;

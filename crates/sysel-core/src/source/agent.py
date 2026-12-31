@@ -3,7 +3,7 @@
 Sysel sends this file to `python3` over SSH each time. Nothing is installed.
 It writes a tar archive of one folder to standard output and messages to
 standard error. Its last entry is a report, which proves that the archive is
-complete.
+complete. It can also only add up the sizes of the files, as JSON.
 
 It needs Python 3.7 or later and only the standard library. It never changes the
 folder. Database snapshots are made in a private temporary folder that is
@@ -191,8 +191,11 @@ class Archive:
         info.type = tarfile.REGTYPE
         info.linkname = ""
         info.size = os.fstat(file.fileno()).st_size
-        self.tar.addfile(info, ExactReader(file, info.size, path))
+        reader = ExactReader(file, info.size, path)
+        self.tar.addfile(info, reader)
         self.report.files += 1
+        if reader.problem is not None:
+            self.report.skip(path, "saved only in part: " + reader.problem)
 
     def add_database(self, path, companions):
         full_path = os.path.join(self.root, path)
@@ -230,22 +233,69 @@ class ExactReader:
     """Reads as many bytes as the archive was told to expect.
 
     A file that grows is cut at the size it had. One that shrinks would corrupt
-    the archive, so it stops the backup, which Sysel then tries again.
+    the archive, so it stops the backup, which Sysel then tries again. If the disk
+    fails, zeros take the place of the rest, since trying again would not help and
+    the other files still matter.
     """
 
     def __init__(self, file, size, path):
         self.file = file
         self.remaining = size
         self.path = path
+        self.problem = None
 
     def read(self, size=-1):
         if size < 0 or size > self.remaining:
             size = self.remaining
-        data = self.file.read(size)
-        if len(data) < size:
+        data = b""
+        if self.problem is None:
+            try:
+                data = self.file.read(size)
+            except OSError as error:
+                self.problem = explain(error)
+        if self.problem is not None:
+            data = bytes(size)
+        elif len(data) < size:
             raise TemporaryFailure("%s became shorter while it was read" % printable(self.path))
         self.remaining -= len(data)
         return data
+
+
+def measure(root, exclude):
+    """Adds up the sizes of all files, in total and for each folder at the top."""
+    exclude = {path.strip("/") for path in exclude}
+    total = {"bytes": 0, "files": 0, "unreadable": 0}
+    folders = {}
+    waiting = [""]
+    while waiting:
+        relative = waiting.pop()
+        try:
+            with os.scandir(os.path.join(root, relative)) as entries:
+                entries = list(entries)
+        except FileNotFoundError:
+            continue  # Removed since its parent was listed.
+        except OSError:
+            total["unreadable"] += 1
+            continue
+        for entry in entries:
+            path = os.path.join(relative, entry.name)
+            if path in exclude:
+                continue
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    waiting.append(path)
+                    if not relative:
+                        folders[path] = {"name": printable(path), "bytes": 0, "files": 0}
+                elif entry.is_file(follow_symlinks=False):
+                    size = entry.stat(follow_symlinks=False).st_size
+                    folder = folders.get(path.split("/")[0]) if relative else None
+                    for sums in (total, folder):
+                        if sums is not None:
+                            sums["bytes"] += size
+                            sums["files"] += 1
+            except OSError:
+                pass  # Removed since the folder was listed.
+    return dict(total, folders=list(folders.values()))
 
 
 def take_snapshot(database, snapshot, scratch):
@@ -361,6 +411,10 @@ def main(request, output):
         raise Failure("there is no folder %s" % root)
     if not os.access(root, os.R_OK | os.X_OK):
         raise Failure("no permission to read %s" % root)
+    if request["action"] == "measure":
+        output.write(json.dumps(measure(root, request["exclude"])).encode("ascii"))
+        output.flush()
+        return
     if request["before"]:
         run_before(request["before"])
 

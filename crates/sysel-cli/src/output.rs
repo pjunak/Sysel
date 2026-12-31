@@ -19,20 +19,23 @@ impl ProgressLine {
         }
     }
 
-    pub fn show(&mut self, progress: Progress) {
+    pub fn show(&mut self, progress: Progress<'_>) {
         const INTERVAL: Duration = Duration::from_millis(200);
         if !self.enabled || self.last.is_some_and(|last| last.elapsed() < INTERVAL) {
             return;
         }
         self.last = Some(Instant::now());
         let text = match progress {
-            Progress::Copying { bytes } => format!("Reading files: {}", size(bytes)),
+            Progress::Copying { bytes, folder } => {
+                format!("Reading files: {} {}", size(bytes), folder.escape_debug())
+            }
             Progress::Checking { bytes, total } => {
                 format!("Checking: {} of {}", size(bytes), size(total))
             }
             _ => "Starting".to_owned(),
         };
-        eprint!("\r{text:<60}");
+        // Cut, as a line that wraps could not be overwritten.
+        eprint!("\r{text:<60.60}");
         let _ = io::stderr().flush();
     }
 

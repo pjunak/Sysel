@@ -23,7 +23,7 @@ pub struct Report {
     pub files: u64,
     /// How many of them are database snapshots.
     pub databases: u64,
-    /// Number of files and folders that could not be read.
+    /// Number of files and folders that could not be read, or only in part.
     pub skipped_total: u64,
     /// The first of those, with the reason for each.
     pub skipped: Vec<Note>,

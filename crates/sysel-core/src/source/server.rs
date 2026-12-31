@@ -8,7 +8,7 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
@@ -24,6 +24,7 @@ use crate::files::printable;
 use crate::inspect::{Ignore, copy_and_check};
 use crate::progress::{OnProgress, Progress};
 use crate::report::Report;
+use crate::source::Sizes;
 use crate::{Error, Result};
 
 /// The program that runs on the server.
@@ -41,10 +42,21 @@ const TEMPORARY: i32 = 75;
 /// How often a run checks whether it should stop while no data arrives.
 const POLL: Duration = Duration::from_millis(200);
 
+/// What `agent.py` can do.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Action {
+    /// Send the files.
+    Backup,
+    /// Only add up their sizes.
+    Measure,
+}
+
 /// What `agent.py` is asked to do.
 #[derive(Serialize)]
 pub(super) struct Request<'a> {
     pub(super) version: u32,
+    pub(super) action: Action,
     pub(super) folder: &'a str,
     pub(super) exclude: &'a [String],
     pub(super) sqlite_snapshots: bool,
@@ -83,9 +95,42 @@ pub(super) fn write_tar(
     cancel: &CancelToken,
     progress: OnProgress<'_>,
 ) -> Result<Report> {
-    let program = request.to_program()?;
     progress(Progress::Starting);
+    call(server, ssh, request, cancel, |stream| {
+        copy_and_check(stream, output, &mut Ignore, cancel, progress)
+    })
+}
 
+/// Asks for the sizes of the folders that `request` names.
+pub(super) fn measure(
+    server: &Server,
+    ssh: &Path,
+    request: &Request<'_>,
+    cancel: &CancelToken,
+) -> Result<Sizes> {
+    /// Largest answer that is read into memory.
+    const MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+    call(server, ssh, request, cancel, |stream| {
+        let mut text = Vec::new();
+        stream
+            .take(MAX_BYTES)
+            .read_to_end(&mut text)
+            .map_err(|e| Error::Incomplete(e.to_string()))?;
+        serde_json::from_slice(&text)
+            .map_err(|e| Error::Incomplete(format!("the list of sizes is not readable: {e}")))
+    })
+}
+
+/// Runs `agent.py` on the server and passes what it sends to `receive`.
+fn call<T>(
+    server: &Server,
+    ssh: &Path,
+    request: &Request<'_>,
+    cancel: &CancelToken,
+    receive: impl FnOnce(&mut ChildStdout) -> Result<T>,
+) -> Result<T> {
+    let program = request.to_program()?;
     let mut child = command(server, ssh)
         .spawn()
         .map_err(|e| Error::io("cannot start", ssh, e))?;
@@ -113,9 +158,7 @@ pub(super) fn write_tar(
         let _ = stdin.write_all(program.as_bytes());
         drop(stdin);
 
-        let result = copy_and_check(&mut stdout, output, &mut Ignore, cancel, &mut |bytes| {
-            progress(Progress::Copying { bytes });
-        });
+        let result = receive(&mut stdout);
         drop(stdout);
         if matches!(result, Err(Error::Cancelled | Error::Io { .. })) {
             connection.kill(); // The fault is on this side.
@@ -297,6 +340,7 @@ mod tests {
     fn nothing_from_the_settings_can_become_code() {
         let request = Request {
             version: 1,
+            action: Action::Backup,
             folder: "/data\"\nimport os  # '''",
             exclude: &[],
             sqlite_snapshots: true,

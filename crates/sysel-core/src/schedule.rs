@@ -41,29 +41,25 @@ impl Schedule {
     /// When the next run is due. A time that is not in the future means now.
     ///
     /// `last_start` is when the job last ran on its own or was started by hand,
-    /// whether or not it succeeded. `None` means never: the first run then waits
-    /// for the set time, so adding a job does not start it unexpectedly.
+    /// whether or not it succeeded. `None` means never. The first run is then due
+    /// at the first set time after the job was `added`, so adding a job does not
+    /// start it unexpectedly, and a computer that is always off at that time still
+    /// catches up.
     #[must_use]
     pub fn next_run(
         &self,
         last_start: Option<Timestamp>,
+        added: Timestamp,
         now: Timestamp,
         zone: &TimeZone,
     ) -> Timestamp {
-        let Some(last_start) = last_start else {
-            let today = now.to_zoned_datetime(zone.clone()).date();
-            let slot = self.slot(today, zone);
-            return if slot >= now {
-                slot
-            } else {
-                self.slot(add_days(today, 1), zone)
-            };
+        let mut day = match last_start {
+            Some(last_start) => add_days(
+                self.slot_day_covering(last_start, zone),
+                self.every_days.get(),
+            ),
+            None => add_days(self.slot_day_covering(added, zone), 1),
         };
-
-        let mut day = add_days(
-            self.slot_day_covering(last_start, zone),
-            self.every_days.get(),
-        );
         if !self.catch_up {
             while self.slot(day, zone) + GRACE < now {
                 let next = add_days(day, self.every_days.get());
@@ -128,7 +124,18 @@ mod tests {
 
     #[track_caller]
     fn check(schedule: &Schedule, last: Option<&str>, now: &str, expected: &str) {
-        let next = schedule.next_run(last.map(at), at(now), &prague());
+        check_added(schedule, last, now, now, expected);
+    }
+
+    #[track_caller]
+    fn check_added(
+        schedule: &Schedule,
+        last: Option<&str>,
+        added: &str,
+        now: &str,
+        expected: &str,
+    ) {
+        let next = schedule.next_run(last.map(at), at(added), at(now), &prague());
         assert_eq!(
             next,
             at(expected),
@@ -142,6 +149,14 @@ mod tests {
         let daily = every(1, true);
         check(&daily, None, "2026-12-30T10:00", "2026-12-30T20:00");
         check(&daily, None, "2026-12-30T21:00", "2026-12-31T20:00");
+    }
+
+    #[test]
+    fn a_computer_that_is_off_at_the_set_time_still_makes_its_first_backup() {
+        let (added, now) = ("2026-12-30T10:00", "2026-12-31T09:00");
+        check_added(&every(1, true), None, added, now, "2026-12-30T20:00");
+        check_added(&every(7, true), None, added, now, "2026-12-30T20:00");
+        check_added(&every(1, false), None, added, now, "2026-12-31T20:00");
     }
 
     #[test]

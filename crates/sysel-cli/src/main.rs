@@ -16,8 +16,8 @@ use sysel_core::config::default_folder;
 use sysel_core::crypto::{LockedKey, MIN_PASSWORD_CHARS, RecoveryKey};
 use sysel_core::history::{History, Record, RunResult};
 use sysel_core::secrecy::{ExposeSecret, SecretString};
-use sysel_core::source::default_ssh;
-use sysel_core::{CancelToken, Config, Error, Result, Run};
+use sysel_core::source::{self, default_ssh};
+use sysel_core::{CancelToken, Config, Error, Result, Run, disk};
 
 use output::{ProgressLine, notes, size};
 
@@ -44,6 +44,11 @@ enum Command {
         /// Read everything, but save nothing.
         #[arg(long)]
         rehearse: bool,
+    },
+    /// Show how large the folders are that would be backed up.
+    Sizes {
+        /// Id of the backup in the settings.
+        job: String,
     },
     /// List finished backups.
     List {
@@ -184,6 +189,7 @@ fn execute(cli: &Cli) -> Result<()> {
             Ok(())
         }
         Command::Run { job, rehearse } => run(cli, job, *rehearse, &cancel),
+        Command::Sizes { job } => sizes(cli, job, &cancel),
         Command::List { job } => list(cli, job),
         Command::Pin { archive } => archive::set_pinned(archive, true),
         Command::Unpin { archive } => archive::set_pinned(archive, false),
@@ -219,6 +225,11 @@ fn execute(cli: &Cli) -> Result<()> {
                 "Not restored",
                 restored.skipped.len() as u64,
                 &restored.skipped,
+            );
+            notes(
+                "Missing or incomplete since the backup was made",
+                restored.report.skipped_total,
+                &restored.report.skipped,
             );
             Ok(())
         }
@@ -328,6 +339,35 @@ fn run(cli: &Cli, job: &str, rehearse: bool, cancel: &CancelToken) -> Result<()>
     if let Some(error) = outcome.cleanup_error {
         eprintln!("Warning: old backups could not be deleted: {error}");
     }
+    Ok(())
+}
+
+fn sizes(cli: &Cli, job: &str, cancel: &CancelToken) -> Result<()> {
+    let config = Config::load(&config_path(cli)?)?;
+    let job = config.job(job)?;
+    let sizes = source::measure(&config, &job.source, &default_ssh(), cancel)?;
+    for folder in &sizes.folders {
+        println!(
+            "{:>9}  {:>7} files  {}",
+            size(folder.bytes),
+            folder.files,
+            folder.name.escape_debug()
+        );
+    }
+    println!(
+        "{:>9}  {:>7} files  in total",
+        size(sizes.bytes),
+        sizes.files
+    );
+    if sizes.unreadable > 0 {
+        println!("{} folders could not be read.", sizes.unreadable);
+    }
+    let space = disk::space(&job.destination)?;
+    println!(
+        "{:>9}  free for {}",
+        size(space.free),
+        job.destination.display()
+    );
     Ok(())
 }
 

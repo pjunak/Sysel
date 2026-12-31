@@ -29,6 +29,8 @@ it is meant to protect against, how, and where that ends.
   does not prove who wrote them. The checksum finds damage, not deliberate change.
 - **A server that has been taken over.** It can send false data. Older backups
   are the remedy.
+- **Names in the history.** `history.jsonl`, next to the settings, names files that
+  could not be read. It stays on this computer.
 - **Reading back from memory.** The check after writing may be served from the
   system's cache and not from the disk itself. `sysel verify` at a later time is
   the stronger test.

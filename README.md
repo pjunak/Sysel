@@ -88,9 +88,11 @@ The server must accept an SSH key without a password prompt, and you must have
 connected to it once with `ssh` to confirm its identity.
 
 ```sh
+sysel sizes server-apps            # how large it would be
 sysel run server-apps --rehearse   # read everything, save nothing
 sysel run server-apps
 sysel list server-apps
+sysel pin ARCHIVE                  # never delete this one
 sysel verify ARCHIVE --full
 sysel restore ARCHIVE NEW_FOLDER
 sysel export ARCHIVE FILE.tar      # for putting files back on a Linux server
