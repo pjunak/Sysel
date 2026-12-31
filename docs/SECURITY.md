@@ -7,8 +7,8 @@ it is meant to protect against, how, and where that ends.
 
 | Threat | Protection |
 |---|---|
-| Someone gets the backup disk or a cloud copy | Archives are encrypted. Names, sizes, times and file counts are visible, but no contents or file names. |
-| Someone gets this computer | The recovery key is not on it, so existing encrypted backups stay closed. |
+| Someone gets the backup disk or a cloud copy | Archives are encrypted. The key next to them opens only with the password. Names, sizes, times and file counts are visible, but no contents or file names. |
+| Someone gets this computer | The password is not on it, so existing encrypted backups stay closed. |
 | Someone pretends to be the server | `ssh` accepts only a server whose identity the user has confirmed. Sysel never does this for the user. |
 | The transfer breaks, the disk fails | Every archive is checked for completeness and read back before it counts. |
 | A harmful archive or server | Restoring writes only inside a new folder, never replaces a file, never writes through a link, and refuses paths that lead elsewhere. |
@@ -16,8 +16,11 @@ it is meant to protect against, how, and where that ends.
 
 ## What it does not protect against
 
-- **Losing the recovery key.** There is no way back in. Keep two copies, one of
-  them on paper.
+- **Losing the password.** There is no way back in, except with the recovery key
+  itself, if you wrote it down. Keep a copy of one of them on paper.
+- **A password that can be guessed.** Whoever has the backup disk can try
+  passwords without limit. Each try costs about a second and 256 MB of memory,
+  which makes a long password safe but does not save a common one.
 - **Malware on this computer.** It can delete backups on any disk it can reach,
   and read files that are not encrypted. Keep one copy that is usually
   disconnected, or in a service that keeps deleted files for a while.
@@ -32,13 +35,26 @@ it is meant to protect against, how, and where that ends.
 
 ## Keys
 
-`sysel key new` creates an [age](https://age-encryption.org) key pair of the
-hybrid post-quantum type. The private half, the recovery key, is shown once and
-not stored. The settings contain the public half, which can only encrypt.
+Sysel creates an [age](https://age-encryption.org) key pair of the hybrid
+post-quantum type. The settings contain the public half, which can only encrypt.
+So a backup needs no password, and Sysel never stores one.
 
-Restoring asks for the recovery key without showing it, or reads it from a file.
-It cannot be given on the command line, which other programs can read and shells
-remember.
+The private half is the recovery key. It is random and never stored as it is.
+Sysel locks it with the user's password, in age's own format (scrypt, work factor
+18), and keeps the locked key in the settings and next to the backups. That way a
+backup disk and the password are enough on any computer.
+
+- Passwords have at least 15 characters. There are no rules about special
+  characters: length is what helps.
+- A new password locks the same key again, so old backups need no change. A copy
+  of the locked key that someone made earlier still opens with the old password.
+- `sysel key show` shows the recovery key itself, to keep on paper. It opens the
+  backups without the password.
+- Without `locked_key` in the settings, only the recovery key opens the backups.
+  Nothing on the backup disk can then be attacked by guessing.
+
+Passwords and keys are typed without being shown, or read from a file. They cannot
+be given on the command line, which other programs can read and shells remember.
 
 Encryption comes from the `age` crate, which its authors still call beta. The
 format itself is stable, and archives also open with the original `age` program.
@@ -61,7 +77,7 @@ as plain text, so it must not contain a password.
   cryptography do use it.
 - Data from outside is not trusted: tar entries, the report, manifests and
   messages from the server are checked or cleaned before use.
-- Errors, `Debug` output and logs never contain the recovery key.
+- Errors, `Debug` output and logs never contain the recovery key or the password.
 - CI checks dependencies for known vulnerabilities and the repository for secrets.
 
 ## Reporting a problem

@@ -7,6 +7,7 @@
 //!
 //! The archive needs no Sysel to open. `docs/FORMAT.md` shows how.
 
+mod key;
 mod read;
 mod write;
 
@@ -19,6 +20,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
+pub use key::{save_key, unlock};
 pub use read::{Restored, export, is_encrypted, restore, verify};
 pub(crate) use write::write;
 

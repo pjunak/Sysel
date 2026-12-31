@@ -19,7 +19,8 @@ keep that safe first, then favour simple, clear code.
 - An archive with its final name is complete. Anything unfinished ends in
   `.partial` and is removed.
 - Never write an unencrypted archive for a job that asks for encryption.
-- The recovery key is never stored, logged or put into an error or command line.
+- The recovery key is stored only locked with the user's password. The open key and
+  the password never get into the settings, a log, an error or a command line.
 - Never accept an SSH host key, or switch off a check, on the user's behalf.
 - What could not be backed up is always reported.
 - Old backups must stay readable. Change a format only with a new version number.

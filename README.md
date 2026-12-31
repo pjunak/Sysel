@@ -19,7 +19,7 @@ If yours is similar, you are welcome to it.
   a consistent snapshot and checked. Others can be dumped by a command that you
   set to run first.
 - **Encrypted before it reaches the disk**, separately for each backup if you
-  like. The key that opens backups is never stored on the computer.
+  like. Only your password opens the backups, and it is never stored.
 - **Complete or not there.** An archive gets its final name only after it has
   been read back and compared. Old copies are deleted only after that.
 - **Says what is missing.** Files that could not be read are listed, not hidden.
@@ -39,14 +39,19 @@ cargo build --release
 target/release/sysel key new
 ```
 
-Save the recovery key in a password manager and on paper. **Without it, nobody
-can open the encrypted backups.** Then write a settings file, by default
+It asks for a password. Save that in a password manager and on paper. **Without it,
+nobody can open the encrypted backups.** Then write a settings file, by default
 `%APPDATA%\Sysel\config.toml` on Windows and `~/.config/sysel/config.toml`
 elsewhere:
 
 ```toml
 version = 1
-public_key = "age1pq1..."          # from `sysel key new`
+public_key = "age1pq1..."          # both from `sysel key new`
+locked_key = """
+-----BEGIN AGE ENCRYPTED FILE-----
+...
+-----END AGE ENCRYPTED FILE-----
+"""
 
 [retention]                        # these are the defaults
 daily = 7

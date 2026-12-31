@@ -1,21 +1,41 @@
 //! Encryption with [age](https://age-encryption.org).
 //!
-//! Sysel creates its own key pair. The private half is the *recovery key*. It
-//! is shown to the user once and never stored, so a stolen or infected computer
-//! cannot open old backups. The public half is kept in the settings and is all
-//! that a nightly run needs.
+//! Sysel creates its own key pair. The private half is the *recovery key*. It is
+//! never stored as it is, only as a [`LockedKey`] that the user's password opens.
+//! The public half is kept in the settings and is all that a nightly run needs,
+//! so nobody has to type the password for a backup, and nothing on the computer
+//! can open old ones without it.
 //!
 //! The keys are age's hybrid post-quantum type: backups are kept for years, and
 //! a copy taken today should not become readable when quantum computers arrive.
 
 use std::fmt;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::str::FromStr;
 
-use age::secrecy::SecretString;
+use age::armor::{ArmoredReader, ArmoredWriter, Format};
+use age::secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::{Error, Result};
+
+/// Shortest password that can lock a recovery key, in characters.
+///
+/// Whoever has the locked key can try passwords as fast as their computers
+/// allow. Length is what helps against that, not a mix of special characters.
+pub const MIN_PASSWORD_CHARS: usize = 15;
+
+/// Work for each try of a password, as a power of two. About a second and 256 MB
+/// of memory, the same as the `age` program.
+const WORK_FACTOR: u8 = 18;
+
+/// Most work that a locked key may ask for. A forged one could otherwise use up
+/// all memory.
+const MAX_WORK_FACTOR: u8 = 20;
+
+/// Longest text that is read from inside a locked key.
+const MAX_KEY_BYTES: u64 = 16 * 1024;
 
 /// The private key that opens encrypted backups.
 ///
@@ -53,6 +73,14 @@ impl RecoveryKey {
         })
     }
 
+    /// Whether `text` was meant to be a recovery key and not a password.
+    pub(crate) fn looks_like_one(text: &str) -> bool {
+        const START: &str = "AGE-SECRET-KEY-";
+        text.trim()
+            .get(..START.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(START))
+    }
+
     /// The matching public key, for the settings.
     #[must_use]
     pub fn public_key(&self) -> PublicKey {
@@ -63,6 +91,40 @@ impl RecoveryKey {
     #[must_use]
     pub fn to_secret_string(&self) -> SecretString {
         self.0.to_string()
+    }
+
+    /// Locks the key with a password, so that it can be stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Key`] if the password is too short.
+    pub fn lock(&self, password: &SecretString) -> Result<LockedKey> {
+        if password.expose_secret().chars().count() < MIN_PASSWORD_CHARS {
+            return Err(Error::Key(format!(
+                "the password is too short. Use at least {MIN_PASSWORD_CHARS} characters, for \
+                 example four random words"
+            )));
+        }
+        let failed = |e: io::Error| Error::Key(format!("it cannot be locked: {e}"));
+        let mut recipient = age::scrypt::Recipient::new(password.clone());
+        recipient.set_work_factor(WORK_FACTOR);
+        let armor = ArmoredWriter::wrap_output(Vec::new(), Format::AsciiArmor).map_err(failed)?;
+        let mut writer =
+            age::Encryptor::with_recipients(std::iter::once(&recipient as &dyn age::Recipient))
+                .map_err(|error| Error::Key(error.to_string()))?
+                .wrap_output(armor)
+                .map_err(failed)?;
+        writer
+            .write_all(self.to_secret_string().expose_secret().as_bytes())
+            .and_then(|()| writer.write_all(b"\n"))
+            .map_err(failed)?;
+        let text = writer
+            .finish()
+            .and_then(ArmoredWriter::finish)
+            .map_err(failed)?;
+        // The same text on every system.
+        let text = String::from_utf8_lossy(&text).replace("\r\n", "\n");
+        Ok(LockedKey(text))
     }
 
     /// Reads an encrypted stream.
@@ -84,6 +146,82 @@ impl RecoveryKey {
 impl fmt::Debug for RecoveryKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("RecoveryKey(hidden)")
+    }
+}
+
+/// A recovery key that only the user's password opens. Safe to store.
+///
+/// It is an ordinary `age` file, encrypted with a passphrase. The `age` program
+/// accepts it as an identity file and asks for the password.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct LockedKey(String);
+
+impl LockedKey {
+    /// The locked key as text, for a file.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Opens it. This takes about a second.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Key`] if the password is wrong.
+    pub fn unlock(&self, password: &SecretString) -> Result<RecoveryKey> {
+        let mut identity = age::scrypt::Identity::new(password.clone());
+        identity.set_max_work_factor(MAX_WORK_FACTOR);
+        let mut text = Zeroizing::new(String::new());
+        self.decryptor()?
+            .decrypt(std::iter::once(&identity as &dyn age::Identity))
+            .map_err(|error| match error {
+                age::DecryptError::DecryptionFailed
+                | age::DecryptError::KeyDecryptionFailed
+                | age::DecryptError::NoMatchingKeys => Error::Key("wrong password".into()),
+                other => Error::Key(format!("the locked key cannot be opened: {other}")),
+            })?
+            .take(MAX_KEY_BYTES)
+            .read_to_string(&mut text)
+            .map_err(|e| Error::Key(format!("the locked key is damaged: {e}")))?;
+        RecoveryKey::parse(&text)
+    }
+
+    fn decryptor(&self) -> Result<age::Decryptor<impl Read + '_>> {
+        age::Decryptor::new(ArmoredReader::new(self.0.as_bytes()))
+            .ok()
+            .filter(age::Decryptor::is_scrypt)
+            .ok_or_else(|| Error::Key("this is not a key that is locked with a password".into()))
+    }
+}
+
+impl FromStr for LockedKey {
+    type Err = Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        let key = Self(format!("{}\n", text.trim().replace("\r\n", "\n")));
+        key.decryptor()?;
+        Ok(key)
+    }
+}
+
+impl TryFrom<String> for LockedKey {
+    type Error = Error;
+
+    fn try_from(text: String) -> Result<Self> {
+        text.parse()
+    }
+}
+
+impl From<LockedKey> for String {
+    fn from(key: LockedKey) -> Self {
+        key.0
+    }
+}
+
+impl fmt::Debug for LockedKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("LockedKey(..)")
     }
 }
 
@@ -152,8 +290,6 @@ impl Eq for PublicKey {}
 
 #[cfg(test)]
 mod tests {
-    use age::secrecy::ExposeSecret;
-
     use super::*;
 
     fn encrypt(key: &PublicKey, text: &[u8]) -> Vec<u8> {
@@ -184,6 +320,40 @@ mod tests {
         let sealed = encrypt(&RecoveryKey::generate().public_key(), b"secret");
         let result = RecoveryKey::generate().decrypt(sealed.as_slice());
         assert!(matches!(result.err(), Some(Error::Key(_))));
+    }
+
+    #[test]
+    fn only_the_right_password_opens_a_locked_key() {
+        let password = SecretString::from("správný kůň baterie".to_owned());
+        let key = RecoveryKey::generate();
+        let locked = key.lock(&password).unwrap();
+        assert!(!locked.as_str().contains("AGE-SECRET-KEY"));
+
+        let stored = serde_json::to_string(&locked).unwrap();
+        let loaded: LockedKey = serde_json::from_str(&stored).unwrap();
+        assert_eq!(loaded, locked);
+        assert_eq!(
+            loaded.unlock(&password).unwrap().public_key(),
+            key.public_key()
+        );
+
+        let error = locked.unlock(&"something else".to_owned().into());
+        assert!(error.unwrap_err().to_string().contains("wrong password"));
+    }
+
+    #[test]
+    fn short_passwords_and_other_texts_are_refused() {
+        let key = RecoveryKey::generate();
+        let error = key.lock(&"fourteen chars".to_owned().into()).unwrap_err();
+        assert!(error.to_string().contains("too short"));
+        assert!(!error.to_string().contains("fourteen"));
+
+        assert!("nonsense".parse::<LockedKey>().is_err());
+        // Encrypted for a key, not with a password.
+        let mut armor = ArmoredWriter::wrap_output(Vec::new(), Format::AsciiArmor).unwrap();
+        armor.write_all(&encrypt(&key.public_key(), b"x")).unwrap();
+        let text = String::from_utf8(armor.finish().unwrap()).unwrap();
+        assert!(text.parse::<LockedKey>().is_err());
     }
 
     #[test]

@@ -10,16 +10,23 @@ A backup is two files:
 The first part of the name is the job's `id`. The second is when the backup
 started, in UTC.
 
+Next to encrypted backups is also `sysel-key-1f0c9a7be254.age`, the recovery key,
+locked with the password. The middle of the name is the start of the SHA-256 of
+the public key, so different keys do not replace each other.
+
 ## Opening one without Sysel
 
 You need [age](https://age-encryption.org) 1.3 or later,
-[zstd](https://github.com/facebook/zstd) and `tar`. Put the recovery key in a
-file, for example `key.txt`. Then list or extract the contents:
+[zstd](https://github.com/facebook/zstd) and `tar`. `age` asks for the password.
+List or extract the contents:
 
 ```sh
-age -d -i key.txt apps_20261231T190000Z.tar.zst.age | zstd -d | tar -tv
-age -d -i key.txt apps_20261231T190000Z.tar.zst.age | zstd -d | tar -x -C new-folder
+age -d -i sysel-key-1f0c9a7be254.age apps_20261231T190000Z.tar.zst.age | zstd -d | tar -tv
+age -d -i sysel-key-1f0c9a7be254.age apps_20261231T190000Z.tar.zst.age | zstd -d | tar -x -C new-folder
 ```
+
+If you have the recovery key itself, put it in a file and use that after `-i`.
+Delete the file afterwards.
 
 For an archive that is not encrypted, leave out `age`:
 
@@ -28,7 +35,6 @@ zstd -dc apps_20261231T190000Z.tar.zst | tar -x -C new-folder
 ```
 
 Run `tar` with `sudo` on a Linux server to restore the owners of the files too.
-Delete `key.txt` afterwards.
 
 ## Inside
 

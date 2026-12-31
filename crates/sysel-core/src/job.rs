@@ -54,6 +54,9 @@ impl Run<'_> {
             (None, true) => return Err(Error::Key("none has been set up yet".into())),
         };
         let (folder, id) = (&self.job.destination, &self.job.id);
+        if let (Some(key), Some(locked)) = (key, &self.config.locked_key) {
+            archive::save_key(folder, key, locked)?;
+        }
         let (backup, report) = archive::write(
             folder,
             id,

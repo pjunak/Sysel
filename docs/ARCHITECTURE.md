@@ -16,7 +16,8 @@ source ──tar──▶ check ──▶ zstd ──▶ age ──▶ SHA-256 �
                  delete old backups ◀── rename ◀── read back and compare
 ```
 
-1. `job.rs` picks the source, destination and key.
+1. `job.rs` picks the source, destination and key, and puts the locked recovery
+   key next to the backups.
 2. `archive/write.rs` locks the destination, deletes leftovers of a crash and
    opens `NAME.partial`.
 3. `source/` writes a tar stream into it. All data passes through in small
@@ -71,7 +72,10 @@ means that a drive is missing.
 **Retention counts backups, not age.** If backups fail for two months, the last
 good ones are still there.
 
-**The settings hold the public key only.** See [SECURITY.md](SECURITY.md).
+**A password that locks a key, not a password as the key.** Encrypting with the
+password directly would mean storing it for the nightly run. With a key pair, the
+run needs only the public half, and the password can change without touching old
+backups. See [SECURITY.md](SECURITY.md).
 
 ## Adding things
 

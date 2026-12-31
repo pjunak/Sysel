@@ -13,9 +13,9 @@ use clap::{Args, Parser, Subcommand};
 use jiff::Timestamp;
 use sysel_core::archive;
 use sysel_core::config::default_folder;
-use sysel_core::crypto::RecoveryKey;
+use sysel_core::crypto::{LockedKey, MIN_PASSWORD_CHARS, RecoveryKey};
 use sysel_core::history::{History, Record, RunResult};
-use sysel_core::secrecy::ExposeSecret;
+use sysel_core::secrecy::{ExposeSecret, SecretString};
 use sysel_core::source::default_ssh;
 use sysel_core::{CancelToken, Config, Error, Result, Run};
 
@@ -85,9 +85,11 @@ enum Command {
 
 #[derive(Subcommand)]
 enum KeyCommand {
-    /// Create a new key and show it once.
+    /// Choose a password, create a key that it opens, and show the settings for it.
     New,
-    /// Check that a key is the one that new backups are encrypted for.
+    /// Show the recovery key itself, to keep on paper in case the password is lost.
+    Show,
+    /// Check that a password or key opens new backups.
     Check {
         #[command(flatten)]
         key: KeySource,
@@ -96,33 +98,55 @@ enum KeyCommand {
 
 /// Where the recovery key comes from.
 ///
-/// There is no option for the key itself: other programs can read command lines,
-/// and shells remember them.
+/// There is no option for the key or the password: other programs can read
+/// command lines, and shells remember them.
 #[derive(Args)]
 struct KeySource {
-    /// File with the recovery key. Without it, Sysel asks for the key.
+    /// File with the recovery key, as it is or locked. Without it, Sysel asks for
+    /// the password.
     #[arg(long, value_name = "FILE")]
     key_file: Option<PathBuf>,
 }
 
 impl KeySource {
-    fn read(&self) -> Result<RecoveryKey> {
-        let text = match &self.key_file {
-            Some(path) => fs::read_to_string(path),
-            None => rpassword::prompt_password("Recovery key (it is not shown): "),
+    /// The key from the file, if one was given.
+    fn read_file(&self) -> Result<Option<RecoveryKey>> {
+        let Some(path) = &self.key_file else {
+            return Ok(None);
+        };
+        let text = fs::read_to_string(path)
+            .map(SecretString::from)
+            .map_err(|e| Error::Key(format!("cannot read {}: {e}", path.display())))?;
+        match text.expose_secret().parse::<LockedKey>() {
+            Ok(locked) => locked.unlock(&ask("Password: ")?),
+            Err(_) => RecoveryKey::parse(text.expose_secret()),
         }
-        .map_err(|e| Error::Key(format!("cannot read it: {e}")))?;
-        RecoveryKey::parse(&text)
+        .map(Some)
     }
 
     /// Asks only if the archive needs a key.
-    fn read_for(&self, archive: &Path) -> Result<Option<RecoveryKey>> {
-        if archive::is_encrypted(archive)? {
-            self.read().map(Some)
-        } else {
-            Ok(None)
+    fn read_for(&self, archive: &Path, cli: &Cli) -> Result<Option<RecoveryKey>> {
+        if !archive::is_encrypted(archive)? {
+            return Ok(None);
         }
+        if let Some(key) = self.read_file()? {
+            return Ok(Some(key));
+        }
+        // Recovery must work without any settings, so problems there do not matter.
+        let locked = config_path(cli)
+            .and_then(|path| Config::load(&path))
+            .ok()
+            .and_then(|config| config.locked_key);
+        let secret = ask("Password or recovery key: ")?;
+        archive::unlock(archive, &secret, locked.as_ref()).map(Some)
     }
+}
+
+/// Asks for a secret without showing it.
+fn ask(question: &str) -> Result<SecretString> {
+    rpassword::prompt_password(question)
+        .map(SecretString::from)
+        .map_err(|e| Error::Key(format!("cannot read what you typed: {e}")))
 }
 
 fn main() -> ExitCode {
@@ -152,7 +176,11 @@ fn execute(cli: &Cli) -> Result<()> {
         Command::Run { job, rehearse } => run(cli, job, *rehearse, &cancel),
         Command::List { job } => list(cli, job),
         Command::Verify { archive, full, key } => {
-            let key = if *full { key.read_for(archive)? } else { None };
+            let key = if *full {
+                key.read_for(archive, cli)?
+            } else {
+                None
+            };
             let mut line = ProgressLine::new();
             let report = archive::verify(archive, key.as_ref(), &cancel, &mut |p| line.show(p));
             line.clear();
@@ -167,7 +195,7 @@ fn execute(cli: &Cli) -> Result<()> {
             target,
             key,
         } => {
-            let key = key.read_for(archive)?;
+            let key = key.read_for(archive, cli)?;
             let mut line = ProgressLine::new();
             let restored = archive::restore(archive, key.as_ref(), target, &cancel, &mut |p| {
                 line.show(p)
@@ -187,7 +215,7 @@ fn execute(cli: &Cli) -> Result<()> {
             target,
             key,
         } => {
-            let key = key.read_for(archive)?;
+            let key = key.read_for(archive, cli)?;
             let mut line = ProgressLine::new();
             let report = archive::export(archive, key.as_ref(), target, &cancel, &mut |p| {
                 line.show(p)
@@ -196,14 +224,27 @@ fn execute(cli: &Cli) -> Result<()> {
             println!("Saved {} files in {}.", report?.files, target.display());
             Ok(())
         }
-        Command::Key(KeyCommand::New) => {
-            new_key();
+        Command::Key(KeyCommand::New) => new_key(),
+        Command::Key(KeyCommand::Show) => {
+            let locked = Config::load(&config_path(cli)?)?.locked_key;
+            let locked = locked
+                .ok_or_else(|| Error::Key("there is no locked key in the settings".into()))?;
+            let key = locked.unlock(&ask("Password: ")?)?;
+            println!(
+                "Anyone with this key can open your encrypted backups:\n\n{}",
+                key.to_secret_string().expose_secret()
+            );
             Ok(())
         }
         Command::Key(KeyCommand::Check { key }) => {
             let config = Config::load(&config_path(cli)?)?;
-            if config.public_key.as_ref() == Some(&key.read()?.public_key()) {
-                println!("This is the right key.");
+            let key = match (key.read_file()?, &config.locked_key) {
+                (Some(key), _) => key,
+                (None, Some(locked)) => locked.unlock(&ask("Password: ")?)?,
+                (None, None) => RecoveryKey::parse(ask("Recovery key: ")?.expose_secret())?,
+            };
+            if config.public_key.as_ref() == Some(&key.public_key()) {
+                println!("This opens new backups.");
                 Ok(())
             } else {
                 Err(Error::Key(
@@ -308,15 +349,24 @@ fn list(cli: &Cli, job: &str) -> Result<()> {
     Ok(())
 }
 
-fn new_key() {
-    let key = RecoveryKey::generate();
+fn new_key() -> Result<()> {
     println!(
-        "Recovery key. Save it in a password manager and on paper. Sysel does not\n\
-         keep it, and without it nobody can open your encrypted backups:\n\n{}\n\n\
-         Line for the settings file:\n\npublic_key = \"{}\"",
-        key.to_secret_string().expose_secret(),
-        key.public_key()
+        "Choose a password of at least {MIN_PASSWORD_CHARS} characters. Four random words are \
+         good.\nWithout it, nobody can open your encrypted backups, so keep a copy somewhere safe."
     );
+    let password = ask("Password: ")?;
+    let key = RecoveryKey::generate();
+    let locked = key.lock(&password)?;
+    if ask("The same password again: ")?.expose_secret() != password.expose_secret() {
+        return Err(Error::Key("the two passwords are different".into()));
+    }
+    println!(
+        "\nPut these lines at the top of the settings file, below the version:\n\n\
+         public_key = \"{}\"\nlocked_key = \"\"\"\n{}\"\"\"",
+        key.public_key(),
+        locked.as_str()
+    );
+    Ok(())
 }
 
 fn config_path(cli: &Cli) -> Result<PathBuf> {

@@ -15,7 +15,7 @@ sysel-core = { path = "crates/sysel-core" }
 
 # No default features: that leaves out support for age's older key types, which
 # Sysel never creates.
-age = { version = "0.13.0", default-features = false }
+age = { version = "0.13.0", default-features = false, features = ["armor"] }
 base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive"] }
 hex = "0.4.3"
@@ -29,6 +29,7 @@ tar = { version = "0.4.47", default-features = false }
 tempfile = "3.27.0"
 thiserror = "2.0.27"
 toml = "1.2.3"
+zeroize = "1.9.2"
 zstd = { version = "0.14.6", default-features = false }
 
 [workspace.lints.rust]
@@ -44,6 +45,11 @@ panic = "deny"
 todo = "deny"
 unimplemented = "deny"
 unwrap_used = "deny"
+
+# Deriving a key from a password is slow on purpose, and far too slow without
+# optimisation.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 codegen-units = 1

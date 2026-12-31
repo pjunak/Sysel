@@ -12,7 +12,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::crypto::PublicKey;
+use crate::crypto::{LockedKey, PublicKey};
 use crate::files::comparable;
 use crate::retention::Retention;
 use crate::schedule::Schedule;
@@ -30,6 +30,11 @@ pub struct Config {
     /// Public half of the recovery key. Needed once any job is encrypted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_key: Option<PublicKey>,
+    /// The recovery key, locked with the user's password. Each run also puts a
+    /// copy next to the backups. Without it, only the recovery key itself opens
+    /// them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_key: Option<LockedKey>,
     /// When jobs run, unless they have their own schedule.
     #[serde(default)]
     pub schedule: Schedule,
@@ -49,6 +54,7 @@ impl Default for Config {
         Self {
             version: CONFIG_VERSION,
             public_key: None,
+            locked_key: None,
             schedule: Schedule::default(),
             retention: Retention::default(),
             servers: Vec::new(),
@@ -267,6 +273,9 @@ impl Config {
                 "the file has format {}, but this version of Sysel reads format {CONFIG_VERSION}",
                 self.version
             )));
+        }
+        if self.locked_key.is_some() && self.public_key.is_none() {
+            return Err(Error::Config("locked_key needs a public_key".into()));
         }
         all_different("server", self.servers.iter().map(|server| &server.id))?;
         all_different("backup", self.jobs.iter().map(|job| &job.id))?;
