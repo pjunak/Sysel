@@ -8,9 +8,8 @@ result, checks it, and keeps a sensible number of old copies.
 It is made for its author's own setup, but nothing about that setup is built in.
 If yours is similar, you are welcome to it.
 
-> **Status: early.** The engine, its command line and the Windows app work. Until
-> there is a [release](https://github.com/pjunak/sysel/releases), you have to build
-> it yourself.
+> **Status: early.** The engine, its command line and the Windows app work, but few
+> people have used them. Try restoring before you rely on it.
 
 ## What it does
 
@@ -30,12 +29,22 @@ Every backup is a full copy. That is simple and robust, but it suits gigabytes,
 not terabytes. For more than that, use [restic](https://restic.net) or
 [Borg](https://www.borgbackup.org).
 
-## Try it
+## On Windows, with the app
 
-You need [Rust](https://rustup.rs), whose right version installs itself, and for
-the app also [Node.js](https://nodejs.org).
+Download the installer from the newest
+[release](https://github.com/pjunak/sysel/releases/latest) and start it. Windows
+warns about an unknown publisher, because the installer has no paid certificate:
+choose More info, then Run anyway. Sysel tells you when there is a new version, and
+installs it when you click.
 
-### On Windows, with the app
+It leads you to the first backup: what to save, how to reach your server, where to
+put the backups, and the password that opens them. Save that password in a password
+manager and on paper. **Without it, nobody can open the encrypted backups.** After
+that, Sysel lives in the tray.
+
+To build the app yourself, you need [Rust](https://rustup.rs), whose right version
+installs itself, and [Node.js](https://nodejs.org). Such a copy does not look for
+updates.
 
 ```sh
 cd crates/sysel-app/ui
@@ -46,12 +55,9 @@ cargo build --release
 target/release/sysel-app
 ```
 
-It leads you to the first backup: what to save, how to reach your server, where to
-put the backups, and the password that opens them. Save that password in a password
-manager and on paper. **Without it, nobody can open the encrypted backups.** After
-that, Sysel lives in the tray.
+## On the command line
 
-### On the command line
+This also works on Linux. You need [Rust](https://rustup.rs).
 
 ```sh
 cargo build --release --package sysel-cli
