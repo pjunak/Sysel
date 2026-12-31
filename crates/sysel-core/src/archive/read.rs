@@ -32,26 +32,35 @@ pub struct Restored {
 
 /// Checks that an archive is undamaged.
 ///
-/// The checksum always works. An encrypted archive can be read through only with
-/// the recovery key, so without it the result is `None`.
+/// The checksum needs only the manifest. An encrypted archive can be read through
+/// only with the recovery key, so without it the result is `None`.
 ///
 /// # Errors
 ///
-/// Returns [`Error::Damaged`] if the archive has changed or is not readable.
+/// Returns [`Error::Damaged`] if the archive has changed or is not readable, and
+/// [`Error::Key`] if there is neither a manifest nor a key to check it with.
 pub fn verify(
     archive: &Path,
     key: Option<&RecoveryKey>,
     cancel: &CancelToken,
     progress: OnProgress<'_>,
 ) -> Result<Option<Report>> {
-    if let Some(manifest) = read_manifest(archive) {
+    let manifest = read_manifest(archive);
+    if let Some(manifest) = &manifest {
         let (size, sha256) = hash_file(archive, manifest.size, cancel, progress)?;
         if size != manifest.size || sha256 != manifest.sha256 {
             return Err(Error::Damaged("it has changed since it was made".into()));
         }
     }
     if key.is_none() && is_encrypted(archive)? {
-        return Ok(None);
+        return match manifest {
+            Some(_) => Ok(None),
+            None => Err(Error::Key(
+                "there is no .json file with a checksum next to this backup, so checking it \
+                 needs the password"
+                    .into(),
+            )),
+        };
     }
     read_through(archive, key, &mut io::sink(), &mut Ignore, cancel, progress).map(Some)
 }
@@ -370,6 +379,15 @@ mod tests {
 
     const FILE: tar::EntryType = tar::EntryType::Regular;
     const LINK: tar::EntryType = tar::EntryType::Symlink;
+
+    #[test]
+    fn an_archive_that_nothing_can_check_is_not_called_undamaged() {
+        let folder = tempfile::tempdir().unwrap();
+        let archive = folder.path().join("lost.tar.zst.age");
+        fs::write(&archive, [AGE_MAGIC, b"\nanything"].concat()).unwrap();
+        let result = verify(&archive, None, &CancelToken::new(), &mut |_| {});
+        assert!(matches!(result, Err(Error::Key(_))), "{result:?}");
+    }
 
     #[test]
     fn files_get_their_contents_and_time_back() {
