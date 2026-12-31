@@ -12,6 +12,7 @@ it is meant to protect against, how, and where that ends.
 | Someone pretends to be the server | `ssh` accepts only a server whose identity the user has confirmed. Sysel never does this for the user. |
 | The transfer breaks, the disk fails | Every archive is checked for completeness and read back before it counts. |
 | A harmful archive or server | Restoring writes only inside a new folder, never replaces a file, never writes through a link, and refuses paths that lead elsewhere. |
+| A false update | Installed only if it is signed with the owner's key, for exactly the version that was announced. Changed files on GitHub are refused, and so is an old version passed off as new. |
 | Other users of the server | They cannot see what is backed up. Temporary snapshots are in a folder that only the owner can open. |
 
 ## What it does not protect against
@@ -29,6 +30,12 @@ it is meant to protect against, how, and where that ends.
   does not prove who wrote them. The checksum finds damage, not deliberate change.
 - **A server that has been taken over.** It can send false data. Older backups
   are the remedy.
+- **A stolen signing key or GitHub account.** The release workflow signs with a key
+  that GitHub stores as a secret. Whoever takes over the account can use it and send
+  any program to installed copies. See [RELEASING.md](RELEASING.md).
+- **The first download.** The installer has no certificate from Microsoft's list, so
+  Windows warns about an unknown publisher. Download it only from the releases of
+  this repository.
 - **Names in the history.** `history.jsonl`, next to the settings, names files that
   could not be read. It stays on this computer.
 - **Reading back from memory.** The check after writing may be served from the
@@ -86,6 +93,13 @@ A job's `before` command is run by the server's shell exactly as written. Whoeve
 can change the settings file can run commands on the server. The command is stored
 as plain text, so it must not contain a password.
 
+## Updates
+
+Once a day, an installed copy asks GitHub for the newest version. GitHub sees the
+internet address of the computer, as with any website. Nothing else is sent, and it
+can be turned off in the settings. A backup itself never contacts anyone but the
+user's own server.
+
 ## In the code
 
 - `unsafe` is forbidden in this repository, with one exception: asking Windows
@@ -94,7 +108,7 @@ as plain text, so it must not contain a password.
 - Data from outside is not trusted: tar entries, the report, manifests and
   messages from the server are checked or cleaned before use.
 - The window can only use what is in the program, never anything from the network,
-  and only the commands in `commands.rs`. A password typed there is passed on once
+  and only the commands in `commands.rs`. Updates are fetched by the app, not by it. A password typed there is passed on once
   and not kept, but the browser component may leave traces in memory.
 - Errors, `Debug` output and logs never contain the recovery key or the password.
 - CI checks all dependencies for known vulnerabilities and the repository for secrets.

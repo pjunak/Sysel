@@ -20,6 +20,11 @@ pub fn open(app: &AppHandle, page: &str) {
     }
 }
 
+/// Whether the window is open.
+pub fn is_open(app: &AppHandle) -> bool {
+    app.get_webview_window(LABEL).is_some()
+}
+
 fn try_open(app: &AppHandle, page: &str) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window(LABEL) {
         window.unminimize()?;

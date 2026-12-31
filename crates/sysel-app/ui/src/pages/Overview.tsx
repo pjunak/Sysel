@@ -2,6 +2,7 @@ import { type Job, type RunRecord, type Usage, api } from '../api.ts';
 import { Bar, Button, Page, Problem, Section } from '../components.tsx';
 import { count, dayAndTime, lastDays, origin, size } from '../format.ts';
 import { useAction, useApp, useLoad } from '../hooks.ts';
+import { UpdateHint } from '../parts/Updates.tsx';
 
 export function Overview() {
   const { settings, status } = useApp();
@@ -43,26 +44,27 @@ export function Overview() {
     >
       {status.working && <Bar percent={status.percent} />}
       <Problem text={error} />
-          <Section title="Backups">
-            <div className="panel list">
-              {settings.config.jobs.map((job) => (
-                <JobRow
-                  key={job.id}
-                  job={job}
-                  last={history.value?.find((record) => record.job === job.id)}
-                  busy={status.working !== null}
-                />
-              ))}
-            </div>
-          </Section>
-          <Section title="Last 14 days" actions={<a href="#history">See history</a>}>
-            <Problem text={history.error} />
-            <Days records={history.value ?? []} />
-          </Section>
-          <div className="row apart">
-            <Space usage={usage.value ?? []} jobs={settings.config.jobs} />
-            <a href="#settings">Change what is kept</a>
-          </div>
+      <UpdateHint />
+      <Section title="Backups">
+        <div className="panel list">
+          {settings.config.jobs.map((job) => (
+            <JobRow
+              key={job.id}
+              job={job}
+              last={history.value?.find((record) => record.job === job.id)}
+              busy={status.working !== null}
+            />
+          ))}
+        </div>
+      </Section>
+      <Section title="Last 14 days" actions={<a href="#history">See history</a>}>
+        <Problem text={history.error} />
+        <Days records={history.value ?? []} />
+      </Section>
+      <div className="row apart">
+        <Space usage={usage.value ?? []} jobs={settings.config.jobs} />
+        <a href="#settings">Change what is kept</a>
+      </div>
     </Page>
   );
 }

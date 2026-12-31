@@ -98,6 +98,12 @@ struct State {
     /// Backups that the user has started by hand.
     requests: Vec<Id>,
     working: Option<(Working, CancelToken)>,
+    /// A backup was chosen, but is not `working` yet.
+    starting: bool,
+    /// Nothing may start, because the app is about to be replaced.
+    held: bool,
+    /// How many [`Task`]s there are.
+    tasks: usize,
     status: Status,
     /// Set together with `changed`, so that no request is missed.
     wake: bool,
@@ -126,6 +132,9 @@ impl Worker {
                 memory,
                 requests: Vec::new(),
                 working: None,
+                starting: false,
+                held: false,
+                tasks: 0,
                 status: Status::default(),
                 wake: false,
                 quit: false,
@@ -206,6 +215,41 @@ impl Worker {
         self.request(|_| {});
     }
 
+    /// Whether something is going on that must not be interrupted.
+    pub fn is_busy(&self) -> bool {
+        self.lock().is_busy()
+    }
+
+    /// Keeps backups from starting. Returns `None` if something is going on.
+    pub fn hold(&self) -> Option<Hold> {
+        let mut state = self.lock();
+        if state.is_busy() {
+            return None;
+        }
+        state.held = true;
+        Some(Hold(self.clone()))
+    }
+
+    /// Notes that the window does something that must not be interrupted.
+    pub fn begin_task(&self) -> Task {
+        self.lock().tasks += 1;
+        Task(self.clone())
+    }
+
+    /// Whether the user has not been told about this version yet. From then on,
+    /// they have.
+    pub fn is_news(&self, version: &str) -> bool {
+        {
+            let mut state = self.lock();
+            if state.memory.announced == version {
+                return false;
+            }
+            version.clone_into(&mut state.memory.announced);
+        }
+        self.save_memory();
+        true
+    }
+
     /// Ends the thread. A backup that is running is stopped and will be due again
     /// after the next start.
     pub fn quit(&self) {
@@ -283,12 +327,13 @@ impl Worker {
         let is_new = state.memory != before;
 
         let mut chosen = None;
-        while chosen.is_none() && !state.quit && !state.requests.is_empty() {
+        let stopped = state.quit || state.held;
+        while chosen.is_none() && !stopped && !state.requests.is_empty() {
             let id = state.requests.remove(0);
             chosen = data.config.jobs.iter().find(|job| job.id == id).cloned();
         }
         let mut waiting = None;
-        if chosen.is_none() && settled && !state.memory.paused && !state.quit {
+        if chosen.is_none() && settled && !state.memory.paused && !stopped {
             let due = state.memory.due(&plan).cloned();
             if data.config.app.wait_for_full_screen && self.0.desktop.is_full_screen() {
                 waiting = due;
@@ -296,6 +341,7 @@ impl Worker {
                 chosen = due;
             }
         }
+        state.starting = chosen.is_some();
         let status = Status::new(&plan, &state.memory, None, waiting.as_ref());
         drop(state);
         if is_new {
@@ -312,6 +358,7 @@ impl Worker {
         let cancel = CancelToken::new();
         {
             let mut state = self.lock();
+            state.starting = false;
             // `quit` finds a running backup only from here on.
             if state.quit {
                 return;
@@ -430,6 +477,34 @@ impl Worker {
             state.status = status.clone();
         }
         self.0.desktop.show(&status);
+    }
+}
+
+impl State {
+    fn is_busy(&self) -> bool {
+        self.working.is_some()
+            || self.starting
+            || self.held
+            || self.tasks > 0
+            || !self.requests.is_empty()
+    }
+}
+
+/// Keeps backups from starting until it is dropped.
+pub struct Hold(Worker);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.0.request(|state| state.held = false);
+    }
+}
+
+/// Something that the window does. It ends when this is dropped.
+pub struct Task(Worker);
+
+impl Drop for Task {
+    fn drop(&mut self) {
+        self.0.lock().tasks -= 1;
     }
 }
 
@@ -623,6 +698,38 @@ mod tests {
         fixture.worker.pause(false);
         fixture.wait_for(|status| status.mood == Mood::Asleep);
         assert_eq!(fixture.records().len(), 1);
+    }
+
+    #[test]
+    fn an_update_and_a_backup_never_overlap() {
+        let fixture = Fixture::new("files", "00:00").missed_a_run();
+        let hold = fixture.worker.hold().unwrap();
+        assert!(fixture.worker.hold().is_none());
+        let fixture = fixture.start();
+        fixture.wait_for(rests);
+        fixture.worker.run_all().unwrap();
+        thread::sleep(Duration::from_millis(300));
+        assert!(fixture.records().is_empty());
+
+        drop(hold);
+        fixture.wait_for(|status| status.mood == Mood::Working);
+        assert!(fixture.worker.hold().is_none());
+        fixture.wait_for(|status| rests(status) && !fixture.worker.is_busy());
+
+        let task = fixture.worker.begin_task();
+        assert!(fixture.worker.hold().is_none());
+        drop(task);
+        assert!(fixture.worker.hold().is_some());
+    }
+
+    #[test]
+    fn a_new_version_is_announced_once() {
+        let fixture = Fixture::new("files", "00:00");
+        assert!(fixture.worker.is_news("0.2.0"));
+        assert!(!fixture.worker.is_news("0.2.0"));
+        assert!(fixture.worker.is_news("0.3.0"));
+        let memory = Memory::load(&fixture.folder.path().join("state.json"));
+        assert_eq!(memory.announced, "0.3.0");
     }
 
     #[test]

@@ -17,6 +17,9 @@ const START_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Starts the app without its window.
 pub const IN_TRAY: &str = "--tray";
 
+/// Starts the app with its window, also after [`IN_TRAY`].
+pub const IN_WINDOW: &str = "--window";
+
 type Result<T> = windows_registry::Result<T>;
 
 /// Whether a game, a film or a presentation fills the screen.
@@ -70,6 +73,22 @@ pub fn register_name() -> Result<()> {
     CURRENT_USER
         .create(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))?
         .set_string("DisplayName", "Sysel")
+}
+
+/// Shows a message that is not about a backup.
+pub fn tell(
+    title: &str,
+    text: &str,
+    clicked: impl Fn() + Send + 'static,
+) -> tauri_winrt_notification::Result<()> {
+    Toast::new(APP_ID)
+        .title(title)
+        .text1(text)
+        .on_activated(move |_| {
+            clicked();
+            Ok(())
+        })
+        .show()
 }
 
 /// What the user clicked on a notification.

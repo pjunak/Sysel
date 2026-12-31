@@ -8,8 +8,9 @@ result, checks it, and keeps a sensible number of old copies.
 It is made for its author's own setup, but nothing about that setup is built in.
 If yours is similar, you are welcome to it.
 
-> **Status: early.** The engine, its command line and the Windows app work. There
-> is no installer yet, so you have to build it yourself.
+> **Status: early.** The engine, its command line and the Windows app work. Until
+> there is a [release](https://github.com/pjunak/sysel/releases), you have to build
+> it yourself.
 
 ## What it does
 
@@ -122,6 +123,7 @@ Try a restore before you rely on any backup, including this one.
 - [Architecture](docs/ARCHITECTURE.md): how it works and why
 - [Security](docs/SECURITY.md): what it protects against, and what not
 - [File format](docs/FORMAT.md): opening backups without Sysel
+- [Releasing](docs/RELEASING.md): how the installer and its updates are made
 - [Contributing](AGENTS.md): conventions and checks, for people and AI tools
 
 [MIT licence](LICENSE)

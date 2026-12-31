@@ -55,6 +55,7 @@ not happen.
 | `tray` | Icon and menu |
 | `window` | Opens the window. It is gone, with all its memory, once closed |
 | `commands` | What the window can ask for |
+| `updates` | Looks for new versions and installs them |
 | `system` | What only Windows can do: full-screen check, registry, notifications |
 
 The worker looks at the clock, the settings and the history every 30 seconds. It
@@ -75,6 +76,17 @@ The window is a small React app in `ui/`, shown by the WebView2 of Windows. It h
 no logic of its own: it asks for data, shows it and sends requests. `api.ts` lists
 all of them and must match `commands.rs`. The app checks everything that arrives,
 as it does with a settings file that was edited by hand.
+
+## Updates
+
+Once a day, `updates` reads `latest.json` from the newest release on GitHub. That
+only announces a version, and the user decides, or has allowed it once for all.
+Then the installer is downloaded, its signature is checked, `Worker::hold` keeps
+backups from starting, and the app ends. The installer replaces the program and
+starts it again. Settings, history and backups are not in its folder.
+
+Only a copy from the installer does this, and only if `pubkey` in
+`tauri.conf.json` is set. A copy built by hand never asks GitHub for anything.
 
 ## Decisions
 

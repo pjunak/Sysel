@@ -76,6 +76,10 @@ pub struct App {
     pub notify_failure: bool,
     /// Show a notification when a backup succeeds.
     pub notify_success: bool,
+    /// Ask once a day whether there is a new version of Sysel.
+    pub look_for_updates: bool,
+    /// Install new versions while nothing else happens, without asking.
+    pub install_updates: bool,
 }
 
 impl Default for App {
@@ -84,6 +88,8 @@ impl Default for App {
             wait_for_full_screen: true,
             notify_failure: true,
             notify_success: false,
+            look_for_updates: true,
+            install_updates: false,
         }
     }
 }

@@ -5,6 +5,7 @@ mod plan;
 mod status;
 mod system;
 mod tray;
+mod updates;
 mod window;
 mod worker;
 
@@ -21,6 +22,7 @@ use commands::Backend;
 use status::Status;
 use system::Click;
 use tray::Tray;
+use updates::Updates;
 use window::WebviewFolder;
 use worker::{Desktop, Files, Notice, Worker};
 
@@ -36,6 +38,7 @@ pub fn start() -> Result<(), Box<dyn Error>> {
             window::open(app, "overview");
         }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             commands::archive_state,
             commands::change_password,
@@ -44,6 +47,8 @@ pub fn start() -> Result<(), Box<dyn Error>> {
             commands::create_password,
             commands::history,
             commands::import_settings,
+            commands::install_update,
+            commands::look_for_update,
             commands::measure,
             commands::pause,
             commands::pick_folder,
@@ -57,6 +62,7 @@ pub fn start() -> Result<(), Box<dyn Error>> {
             commands::save_server,
             commands::set_pinned,
             commands::settings,
+            commands::show_changes,
             commands::show_in_explorer,
             commands::show_settings_file,
             commands::skip_today,
@@ -66,6 +72,7 @@ pub fn start() -> Result<(), Box<dyn Error>> {
             commands::stop,
             commands::stop_task,
             commands::trust,
+            commands::updates,
             commands::usage,
         ])
         .setup(move |app| {
@@ -76,6 +83,9 @@ pub fn start() -> Result<(), Box<dyn Error>> {
             }
             let worker = Worker::new(files.clone(), Windows(handle.clone()));
             app.manage(worker.clone());
+            let updates = Updates::new(handle.clone(), files.clone(), worker.clone());
+            updates.start()?;
+            app.manage(updates);
             app.manage(Backend::new(files, worker.clone()));
             app.manage(WebviewFolder(webview));
             app.manage(TraySlot(Mutex::new(None)));
@@ -166,6 +176,7 @@ impl Options {
             match arg.as_str() {
                 "--folder" => options.folder = args.next().map(PathBuf::from),
                 system::IN_TRAY => options.in_tray = true,
+                system::IN_WINDOW => options.in_tray = false,
                 other => return Err(format!("unknown option {other}").into()),
             }
         }

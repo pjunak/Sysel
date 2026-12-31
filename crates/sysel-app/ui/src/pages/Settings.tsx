@@ -13,6 +13,7 @@ import {
 import { useAction, useApp } from '../hooks.ts';
 import { Connect } from '../parts/Connect.tsx';
 import { PasswordSettings } from '../parts/Password.tsx';
+import { UpdateSettings } from '../parts/Updates.tsx';
 
 /** Every change is saved at once. */
 export function Settings() {
@@ -65,6 +66,15 @@ export function Settings() {
           </div>
         </Section>
       )}
+      <Section title="Updates">
+        <div className="panel stack wide">
+          <UpdateSettings
+            look={app.look_for_updates}
+            install={app.install_updates}
+            onChange={changeApp}
+          />
+        </div>
+      </Section>
       <Section title="App">
         <div className="panel stack wide">
           <Check

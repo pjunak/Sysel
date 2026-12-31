@@ -22,6 +22,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use super::status::{Status, Step, sentence};
 use super::system;
+use super::updates::{self, Updates};
 use super::worker::{Files, Worker};
 
 /// Everything that the commands work with. Clones share the same state.
@@ -415,7 +416,9 @@ pub async fn rehearse(
     on_step: Channel<Step>,
 ) -> Answer<Report> {
     let (files, cancel) = (backend.files.clone(), backend.begin_task());
+    let task = backend.worker.begin_task();
     slowly(move || {
+        let _task = task;
         let config = files.load_config()?;
         let run = Run {
             config: &config,
@@ -536,7 +539,9 @@ pub async fn restore(
 ) -> Answer<RestoredTo> {
     let (files, cancel) = (backend.files.clone(), backend.begin_task());
     let password = SecretString::from(password);
+    let task = backend.worker.begin_task();
     slowly(move || {
+        let _task = task;
         let key = if archive::is_encrypted(&archive)? {
             // Without readable settings, the key next to the archive still works.
             let locked = files
@@ -606,6 +611,28 @@ pub fn show_in_explorer(path: PathBuf) -> Answer<()> {
 #[tauri::command]
 pub fn show_settings_file(backend: State<'_, Backend>) -> Answer<()> {
     show_in_explorer(backend.files.config())
+}
+
+#[tauri::command]
+pub fn updates(updates: State<'_, Updates>) -> updates::State {
+    updates.state()
+}
+
+#[tauri::command]
+pub async fn look_for_update(updates: State<'_, Updates>) -> Answer<updates::State> {
+    updates.look().await?;
+    Ok(updates.state())
+}
+
+/// Installs the update. It answers only if that fails.
+#[tauri::command]
+pub async fn install_update(updates: State<'_, Updates>) -> Answer<()> {
+    updates.install(system::IN_WINDOW).await
+}
+
+#[tauri::command]
+pub fn show_changes(updates: State<'_, Updates>) -> Answer<()> {
+    updates.show_changes()
 }
 
 #[cfg(test)]

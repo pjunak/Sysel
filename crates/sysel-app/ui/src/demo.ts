@@ -14,7 +14,13 @@ const settings: Settings = {
     public_key: 'age1pq1demo',
     schedule: { every_days: 1, time: '20:00:00', catch_up: true },
     retention: { daily: 7, weekly: 4, monthly: 12 },
-    app: { wait_for_full_screen: true, notify_failure: true, notify_success: false },
+    app: {
+      wait_for_full_screen: true,
+      notify_failure: true,
+      notify_success: false,
+      look_for_updates: true,
+      install_updates: false,
+    },
     servers: [{ id: 'home', address: 'me@example.com' }],
     jobs: [
       {
@@ -170,6 +176,9 @@ const answers: Record<string, (args: any) => unknown> = {
     settings.hasPassword = true;
   },
   import_settings: () => false,
+  updates: () => ({ version: '0.1.0', possible: true, found: '0.2.0' }),
+  look_for_update: () => ({ version: '0.1.0', possible: true, found: '0.2.0' }),
+  install_update: () => pause(3000),
   measure: () => ({
     bytes: 3_050_000_000,
     files: 18_206,

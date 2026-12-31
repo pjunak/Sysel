@@ -25,6 +25,8 @@ const RETRY_AFTER: [SignedDuration; 2] =
 pub struct Memory {
     /// Nothing starts on its own while this is set.
     pub paused: bool,
+    /// The new version of Sysel that the user was last told about.
+    pub announced: String,
     /// When each backup was first seen in the settings.
     added: BTreeMap<Id, Timestamp>,
     /// The latest set time that needs no run any more, because there was one or

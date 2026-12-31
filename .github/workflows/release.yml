@@ -1,0 +1,103 @@
+name: Release
+
+# See docs/RELEASING.md. A tag such as v0.2.0 makes a draft that its owner
+# publishes. Started by hand, this only builds the installer, to try it.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+
+  build:
+    name: Build the installer
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compare the tag with the version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 |
+            node -p 'JSON.parse(fs.readFileSync(0)).packages.find((p) => p.name === "sysel-app").version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says $version."
+            exit 1
+          fi
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      # No caches: what others get is built from scratch.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Build
+        working-directory: crates/sysel-app/ui
+        run: npm ci && npm run tauri -- build --ci -- --locked
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+
+  draft:
+    name: Sign and draft the release
+    if: github.ref_type == 'tag'
+    needs: [verify, build]
+    runs-on: windows-2025
+    timeout-minutes: 10
+    # The signing key is only here. Nothing gets built in this job, so that no
+    # library can read it.
+    environment: release
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer
+          path: release
+
+      - name: Install the signing tool
+        working-directory: crates/sysel-app/ui
+        run: npm ci --ignore-scripts
+
+      - name: Sign
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          crates/sysel-app/ui/node_modules/.bin/tauri signer sign \
+            --app-version "${GITHUB_REF_NAME#v}" release/*-setup.exe
+
+      - name: Describe the update
+        run: node .github/latest.mjs release/*-setup.exe "${GITHUB_REF_NAME#v}" > release/latest.json
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --draft --verify-tag --generate-notes --title "Sysel ${GITHUB_REF_NAME#v}"

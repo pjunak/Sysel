@@ -20,6 +20,8 @@ export interface AppSettings {
   wait_for_full_screen: boolean;
   notify_failure: boolean;
   notify_success: boolean;
+  look_for_updates: boolean;
+  install_updates: boolean;
 }
 
 export interface Server {
@@ -82,6 +84,14 @@ export interface SshKey {
   file: string;
   /** The line for `authorized_keys` on the server. */
   line: string;
+}
+
+export interface Updates {
+  version: string;
+  /** Whether this copy can update itself. */
+  possible: boolean;
+  /** The newer version that can be installed. */
+  found: string | null;
 }
 
 export interface Status {
@@ -188,6 +198,11 @@ export const api = {
   checkPassword: (password: string) => invoke<void>('check_password', { password }),
   changePassword: (old: string, next: string) =>
     invoke<void>('change_password', { old, new: next }),
+  updates: () => invoke<Updates>('updates'),
+  lookForUpdate: () => invoke<Updates>('look_for_update'),
+  /** Ends the app. It answers only if that fails. */
+  installUpdate: () => invoke<void>('install_update'),
+  showChanges: () => invoke<void>('show_changes'),
   importSettings: () => invoke<boolean>('import_settings'),
   measure: (source: Source) => invoke<Sizes>('measure', { source }),
   rehearse: (job: Job, onStep: OnStep) =>

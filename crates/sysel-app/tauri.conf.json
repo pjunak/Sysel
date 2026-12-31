@@ -2,13 +2,30 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Sysel",
   "identifier": "io.github.pjunak.sysel",
-  "build": { "frontendDist": "ui/dist" },
+  "build": {
+    "frontendDist": "ui/dist",
+    "beforeBuildCommand": { "script": "npm run build", "cwd": "ui" }
+  },
   "app": {
     "windows": [],
     "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost" }
   },
   "bundle": {
-    "active": false,
-    "icon": ["icons/icon.ico"]
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "category": "Utility",
+    "shortDescription": "Backs up folders and servers",
+    "copyright": "Petr Junák, MIT licence",
+    "windows": {
+      "nsis": { "installMode": "currentUser", "installerIcon": "icons/icon.ico" }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "",
+      "requireSignedVersion": true,
+      "endpoints": ["https://github.com/pjunak/sysel/releases/latest/download/latest.json"]
+    }
   }
 }
