@@ -2,12 +2,12 @@
 
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::{TrayIcon, TrayIconBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Wry, include_image};
 
 use super::status::{Mood, Status};
-use super::system;
 use super::worker::Worker;
+use super::{system, window};
 
 /// The icon and those parts of its menu that change.
 pub struct Tray {
@@ -28,11 +28,26 @@ impl Tray {
         let run = item("run", "", false)?;
         let skip = item("skip", "", false)?;
         let pause = item("pause", "", false)?;
+        let open = item("open", "Open Sysel", true)?;
         let quit = item("quit", "Quit", true)?;
         let line = PredefinedMenuItem::separator(app)?;
-        let menu = Menu::with_items(app, &[&title, &detail, &line, &run, &skip, &pause, &quit])?;
+        let menu = Menu::with_items(
+            app,
+            &[&title, &detail, &line, &run, &skip, &pause, &open, &quit],
+        )?;
         let icon = TrayIconBuilder::with_id("sysel")
             .menu(&menu)
+            .show_menu_on_left_click(false)
+            .on_tray_icon_event(|icon, event| {
+                if let TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } = event
+                {
+                    window::open(icon.app_handle(), "overview");
+                }
+            })
             .on_menu_event(move |app, event| {
                 let status = worker.status();
                 let result = match event.id().as_ref() {
@@ -44,6 +59,10 @@ impl Tray {
                     "skip" => worker.skip_today(!status.skipping),
                     "pause" => {
                         worker.pause(!status.paused);
+                        Ok(())
+                    }
+                    "open" => {
+                        window::open(app, "overview");
                         Ok(())
                     }
                     "quit" => {

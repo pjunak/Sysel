@@ -1,5 +1,7 @@
 //! What only Windows can answer or do.
 
+use std::path::Path;
+
 use tauri_winrt_notification::Toast;
 use windows_registry::CURRENT_USER;
 
@@ -7,6 +9,10 @@ use super::worker::Notice;
 
 /// Name under which Windows knows the app. The same as in `tauri.conf.json`.
 const APP_ID: &str = "io.github.pjunak.sysel";
+
+/// Name of the entry that starts the app with Windows.
+const START_ENTRY: &str = "Sysel";
+const START_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 /// Starts the app without its window.
 pub const IN_TRAY: &str = "--tray";
@@ -37,6 +43,26 @@ pub fn has_light_taskbar() -> bool {
         .open(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
         .and_then(|key| key.get_u32("SystemUsesLightTheme"))
         .is_ok_and(|light| light == 1)
+}
+
+/// Whether the app starts with Windows.
+pub fn starts_with_windows() -> bool {
+    CURRENT_USER
+        .open(START_KEY)
+        .and_then(|key| key.get_string(START_ENTRY))
+        .is_ok()
+}
+
+/// Makes the app start with Windows, or not.
+pub fn start_with_windows(start: bool, program: &Path) -> Result<()> {
+    let key = CURRENT_USER.create(START_KEY)?;
+    if start {
+        key.set_string(START_ENTRY, format!("\"{}\" {IN_TRAY}", program.display()))
+    } else if starts_with_windows() {
+        key.remove_value(START_ENTRY)
+    } else {
+        Ok(())
+    }
 }
 
 /// Tells Windows the name to show above notifications.

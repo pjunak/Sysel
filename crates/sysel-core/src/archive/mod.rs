@@ -213,7 +213,9 @@ fn manifest_path(archive: &Path) -> PathBuf {
     with_suffix(archive, MANIFEST_SUFFIX)
 }
 
-fn read_manifest(archive: &Path) -> Option<Manifest> {
+/// The description next to `archive`, if it is there and readable.
+#[must_use]
+pub fn read_manifest(archive: &Path) -> Option<Manifest> {
     let text = fs::read(manifest_path(archive)).ok()?;
     let manifest: Manifest = serde_json::from_slice(&text).ok()?;
     (manifest.version == MANIFEST_VERSION).then_some(manifest)

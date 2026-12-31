@@ -1,5 +1,7 @@
 //! What the tray and the window say about the app, in words.
 
+use std::time::{Duration, Instant};
+
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -50,7 +52,8 @@ pub struct Working {
 }
 
 /// [`Progress`] in a form that can be kept.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Step {
     #[default]
     Starting,
@@ -62,6 +65,20 @@ pub enum Step {
         bytes: u64,
         total: u64,
     },
+}
+
+impl Step {
+    /// Passes progress on, but only a few times a second.
+    pub fn sender(mut send: impl FnMut(Self)) -> impl FnMut(Progress<'_>) {
+        const EVERY: Duration = Duration::from_millis(300);
+        let mut last: Option<Instant> = None;
+        move |progress| {
+            if last.is_none_or(|last| last.elapsed() >= EVERY) {
+                last = Some(Instant::now());
+                send(progress.into());
+            }
+        }
+    }
 }
 
 impl From<Progress<'_>> for Step {

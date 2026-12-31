@@ -2,9 +2,10 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Sysel",
   "identifier": "io.github.pjunak.sysel",
+  "build": { "frontendDist": "ui/dist" },
   "app": {
     "windows": [],
-    "security": { "csp": "default-src 'self'" }
+    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost" }
   },
   "bundle": {
     "active": false,

@@ -8,8 +8,8 @@ result, checks it, and keeps a sensible number of old copies.
 It is made for its author's own setup, but nothing about that setup is built in.
 If yours is similar, you are welcome to it.
 
-> **Status: early.** The engine, its command line and the schedule in the Windows
-> tray work. The window, the setup helper and updates come next.
+> **Status: early.** The engine, its command line and the Windows app in the tray
+> work. The setup helper and updates come next.
 
 ## What it does
 

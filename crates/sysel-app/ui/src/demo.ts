@@ -1,0 +1,184 @@
+// Made-up data for working on the window in a browser. It is not part of the app.
+
+import { emit } from '@tauri-apps/api/event';
+import { mockIPC } from '@tauri-apps/api/mocks';
+
+import type { Job, RunRecord, Settings, Status } from './api.ts';
+
+const settings: Settings = {
+  hasPassword: true,
+  startsWithWindows: true,
+  config: {
+    version: 1,
+    public_key: 'age1pq1demo',
+    schedule: { every_days: 1, time: '20:00:00', catch_up: true },
+    retention: { daily: 7, weekly: 4, monthly: 12 },
+    app: { wait_for_full_screen: true, notify_failure: true, notify_success: false },
+    servers: [{ id: 'home', address: 'me@example.com' }],
+    jobs: [
+      {
+        id: 'server-apps',
+        name: 'Server apps',
+        destination: 'E:\\Backups\\Server',
+        encrypt: true,
+        source: {
+          kind: 'server',
+          server: 'home',
+          folder: '/opt/stacks',
+          exclude: ['music/library', 'games/data'],
+          sqlite_snapshots: true,
+        },
+      },
+      {
+        id: 'documents',
+        name: 'Documents',
+        destination: 'D:\\Backups\\Documents',
+        encrypt: false,
+        source: { kind: 'local', folder: 'C:\\Users\\me\\Documents', exclude: [] },
+      },
+    ],
+  },
+};
+
+const asleep: Status = {
+  mood: 'asleep',
+  title: 'Asleep until 20:00',
+  detail: 'The last good backup is from yesterday at 20:03.',
+  percent: null,
+  working: null,
+  ready: true,
+  paused: false,
+  skipping: false,
+  canSkip: true,
+};
+let status = asleep;
+
+function history(): RunRecord[] {
+  const records: RunRecord[] = [];
+  for (let days = 1; days < 14; days += 1) {
+    const at = (hour: number, minute: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() - days);
+      date.setHours(hour, minute, 0, 0);
+      return date.toISOString();
+    };
+    if (days === 6) continue;
+    records.push({
+      job: 'documents',
+      started: at(20, 3),
+      finished: at(20, 4),
+      result: 'done',
+      archive: 'D:\\Backups\\Documents\\documents.tar.zst',
+      size: 91_000_000,
+      files: 91,
+      databases: 0,
+      skipped: 0,
+      skipped_files: [],
+      warnings: [],
+    });
+    const times = { job: 'server-apps', started: at(20, 0), finished: at(20, 3) };
+    records.push(
+      days === 4
+        ? { ...times, result: 'failed', reason: 'me@example.com could not be reached: timed out' }
+        : {
+            ...times,
+            result: 'done',
+            archive: 'E:\\Backups\\Server\\server-apps.tar.zst.age',
+            size: 3_100_000_000,
+            files: 18_204,
+            databases: 15,
+            skipped: 2,
+            skipped_files: [
+              { path: 'proxy/data/key.pem', reason: 'Permission denied' },
+              { path: 'wiki/lost+found', reason: 'Permission denied' },
+            ],
+            warnings: [],
+          },
+    );
+  }
+  return records;
+}
+
+function show(change: Partial<Status>) {
+  status = { ...status, ...change };
+  void emit('status', status);
+}
+
+const pause = (time: number) => new Promise((done) => setTimeout(done, time));
+
+// Every command has its own arguments.
+const answers: Record<string, (args: any) => unknown> = {
+  settings: () => structuredClone(settings),
+  status: () => status,
+  history,
+  usage: () => [
+    { job: 'server-apps', archives: 21, bytes: 38_000_000_000, free: 4_000_000_000_000 },
+    { job: 'documents', archives: 21, bytes: 1_900_000_000, free: 550_000_000_000 },
+  ],
+  run_now: () =>
+    show({
+      mood: 'working',
+      title: 'Backing up Server apps',
+      detail: 'Copying music. 1.9 GB of about 3.1 GB, then a check of the finished file.',
+      percent: 61,
+      working: 'server-apps',
+    }),
+  stop: () => show(asleep),
+  pause: ({ paused }) =>
+    show(
+      paused
+        ? { ...asleep, mood: 'paused', title: 'Paused', paused, canSkip: false }
+        : asleep,
+    ),
+  skip_today: ({ skip }) => show({ skipping: skip, canSkip: !skip }),
+  save_general: (general) => void Object.assign(settings.config, general),
+  save_job: ({ job }: { job: Job }) => {
+    const { jobs } = settings.config;
+    const index = jobs.findIndex((other) => other.id === job.id);
+    jobs.splice(index < 0 ? jobs.length : index, 1, job);
+  },
+  remove_job: ({ id }) => {
+    settings.config.jobs = settings.config.jobs.filter((job) => job.id !== id);
+  },
+  measure: () => ({
+    bytes: 3_050_000_000,
+    files: 18_206,
+    unreadable: 1,
+    folders: [
+      { name: 'games', bytes: 900_000_000, files: 310 },
+      { name: 'music', bytes: 617_000_000, files: 2_212 },
+      { name: 'photos', bytes: 1_200_000_000, files: 9_071 },
+      { name: 'wiki', bytes: 332_000_000, files: 6_611 },
+    ],
+  }),
+  rehearse: () => ({
+    files: 91,
+    databases: 2,
+    skipped_total: 0,
+    skipped: [],
+    warnings: [],
+  }),
+  archive_state: ({ archive }) => ({
+    exists: true,
+    pinned: false,
+    encrypted: String(archive).endsWith('.age'),
+  }),
+  pick_folder: () => 'C:\\Users\\me\\Desktop',
+  restore: () => ({
+    folder: 'C:\\Users\\me\\Desktop\\documents',
+    files: 91,
+    skipped: [],
+    missing: [],
+    missing_total: 0,
+  }),
+};
+
+export function startDemo() {
+  mockIPC(
+    async (command, args) => {
+      await pause(150);
+      return answers[command]?.(args);
+    },
+    { shouldMockEvents: true },
+  );
+}

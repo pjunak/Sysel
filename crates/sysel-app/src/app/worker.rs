@@ -27,9 +27,6 @@ const TICK: Duration = Duration::from_secs(30);
 /// Time after the start for the network to come up and the computer to settle.
 const SETTLE: Duration = Duration::from_secs(60);
 
-/// How often a running backup reports its progress.
-const REPORT_EVERY: Duration = Duration::from_millis(300);
-
 /// The world outside the worker.
 pub trait Desktop: Send + Sync + 'static {
     /// Whether a program that should not be disturbed fills the screen.
@@ -199,6 +196,11 @@ impl Worker {
         Ok(())
     }
 
+    /// Looks at the settings and the time again now.
+    pub fn refresh(&self) {
+        self.request(|_| {});
+    }
+
     /// Ends the thread. A backup that is running is stopped and will be due again
     /// after the next start.
     pub fn quit(&self) {
@@ -319,7 +321,12 @@ impl Worker {
         self.show_progress(data);
 
         let mut read_bytes = 0;
-        let mut reported = Instant::now();
+        let mut report = Step::sender(|step| {
+            if let Some((working, _)) = &mut self.lock().working {
+                working.step = step;
+            }
+            self.show_progress(data);
+        });
         let ssh = default_ssh();
         let run = Run {
             config: &data.config,
@@ -332,13 +339,7 @@ impl Worker {
                 if let Progress::Copying { bytes, .. } = progress {
                     read_bytes = bytes;
                 }
-                if reported.elapsed() >= REPORT_EVERY {
-                    reported = Instant::now();
-                    if let Some((working, _)) = &mut self.lock().working {
-                        working.step = progress.into();
-                    }
-                    self.show_progress(data);
-                }
+                report(progress);
             })
         }))
         // A fault in one backup must not end the schedule of all of them.
@@ -642,7 +643,7 @@ mod tests {
         let fixture = fixture.start();
         fixture.wait_for(|status| status.mood == Mood::Problem);
         fs::write(&path, good).unwrap();
-        fixture.worker.request(|_| {});
+        fixture.worker.refresh();
         fixture.wait_for(|status| status.mood == Mood::Asleep);
     }
 

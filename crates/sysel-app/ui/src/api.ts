@@ -1,0 +1,184 @@
+// The commands of the app, see `src/app/commands.rs`. The names inside the settings
+// and the history are those of the files.
+
+import { Channel, invoke } from '@tauri-apps/api/core';
+
+export interface Schedule {
+  every_days: number;
+  /** Local time, such as `20:00:00`. */
+  time: string;
+  catch_up: boolean;
+}
+
+export interface Retention {
+  daily: number;
+  weekly: number;
+  monthly: number;
+}
+
+export interface AppSettings {
+  wait_for_full_screen: boolean;
+  notify_failure: boolean;
+  notify_success: boolean;
+}
+
+export interface Server {
+  id: string;
+  address: string;
+  port?: number;
+  key_file?: string;
+}
+
+export interface LocalSource {
+  kind: 'local';
+  folder: string;
+  exclude: string[];
+}
+
+export interface ServerSource {
+  kind: 'server';
+  server: string;
+  folder: string;
+  exclude: string[];
+  sqlite_snapshots: boolean;
+  before?: string;
+}
+
+export type Source = LocalSource | ServerSource;
+
+export interface Job {
+  id: string;
+  name: string;
+  destination: string;
+  encrypt: boolean;
+  schedule?: Schedule;
+  retention?: Retention;
+  source: Source;
+}
+
+export interface Config {
+  version: number;
+  public_key?: string;
+  schedule: Schedule;
+  retention: Retention;
+  app: AppSettings;
+  servers: Server[];
+  jobs: Job[];
+}
+
+export interface Settings {
+  config: Config;
+  hasPassword: boolean;
+  startsWithWindows: boolean;
+}
+
+export interface Status {
+  mood: 'asleep' | 'working' | 'paused' | 'problem';
+  title: string;
+  detail: string;
+  percent: number | null;
+  working: string | null;
+  ready: boolean;
+  paused: boolean;
+  skipping: boolean;
+  canSkip: boolean;
+}
+
+export interface Note {
+  path: string;
+  reason: string;
+}
+
+export type RunResult =
+  | {
+      result: 'done';
+      archive: string;
+      size: number;
+      files: number;
+      databases: number;
+      skipped: number;
+      skipped_files: Note[];
+      warnings: Note[];
+      cleanup_error?: string;
+    }
+  | { result: 'failed'; reason: string }
+  | { result: 'stopped' };
+
+export type RunRecord = { job: string; started: string; finished: string } & RunResult;
+
+export interface Report {
+  files: number;
+  databases: number;
+  skipped_total: number;
+  skipped: Note[];
+  warnings: Note[];
+}
+
+export interface Sizes {
+  bytes: number;
+  files: number;
+  unreadable: number;
+  folders: { name: string; bytes: number; files: number }[];
+}
+
+export interface Usage {
+  job: string;
+  archives: number;
+  bytes: number;
+  free: number | null;
+}
+
+export interface ArchiveState {
+  exists: boolean;
+  pinned: boolean;
+  encrypted: boolean;
+}
+
+export interface Restored {
+  folder: string;
+  files: number;
+  skipped: Note[];
+  missing: Note[];
+  missing_total: number;
+}
+
+export type Step =
+  | { kind: 'starting' }
+  | { kind: 'copying'; bytes: number; folder: string }
+  | { kind: 'checking'; bytes: number; total: number };
+
+export type OnStep = (step: Step) => void;
+
+function channel(onStep: OnStep): Channel<Step> {
+  const channel = new Channel<Step>();
+  channel.onmessage = onStep;
+  return channel;
+}
+
+export const api = {
+  settings: () => invoke<Settings>('settings'),
+  status: () => invoke<Status>('status'),
+  runNow: (job?: string) => invoke<void>('run_now', { job }),
+  stop: () => invoke<void>('stop'),
+  pause: (paused: boolean) => invoke<void>('pause', { paused }),
+  skipToday: (skip: boolean) => invoke<void>('skip_today', { skip }),
+  saveGeneral: (general: Pick<Config, 'schedule' | 'retention' | 'app'>) =>
+    invoke<void>('save_general', { ...general }),
+  startWithWindows: (start: boolean) => invoke<void>('start_with_windows', { start }),
+  saveJob: (job: Job, isNew: boolean) => invoke<void>('save_job', { job, isNew }),
+  removeJob: (id: string) => invoke<void>('remove_job', { id }),
+  measure: (source: Source) => invoke<Sizes>('measure', { source }),
+  rehearse: (job: Job, onStep: OnStep) =>
+    invoke<Report>('rehearse', { job, onStep: channel(onStep) }),
+  stopTask: () => invoke<void>('stop_task'),
+  history: () => invoke<RunRecord[]>('history'),
+  usage: () => invoke<Usage[]>('usage'),
+  archiveState: (archive: string) => invoke<ArchiveState>('archive_state', { archive }),
+  setPinned: (archive: string, pinned: boolean) =>
+    invoke<void>('set_pinned', { archive, pinned }),
+  restore: (archive: string, password: string, folder: string, onStep: OnStep) =>
+    invoke<Restored>('restore', { archive, password, folder, onStep: channel(onStep) }),
+  pickFolder: (title: string) => invoke<string | null>('pick_folder', { title }),
+  showInExplorer: (path: string) => invoke<void>('show_in_explorer', { path }),
+  showSettingsFile: () => invoke<void>('show_settings_file'),
+};

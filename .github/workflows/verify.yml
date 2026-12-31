@@ -34,6 +34,21 @@ jobs:
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
 
+      # The window is part of the app, so it has to be there before the app is
+      # compiled. On Linux there is no app.
+      - uses: actions/setup-node@v7
+        if: runner.os == 'Windows'
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: crates/sysel-app/ui/package-lock.json
+
+      - name: Check and build the window
+        if: runner.os == 'Windows'
+        working-directory: crates/sysel-app/ui
+        shell: bash
+        run: npm ci && npm test && npm run build
+
       - name: Check formatting
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
@@ -64,3 +79,7 @@ jobs:
 
       - name: Check licences, sources and known vulnerabilities
         run: cargo deny check
+
+      - name: Check the window's libraries
+        working-directory: crates/sysel-app/ui
+        run: npm audit

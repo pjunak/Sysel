@@ -30,6 +30,7 @@ tar = { version = "0.4.47", default-features = false }
 # `custom-protocol` puts the window's files into the program.
 tauri = { version = "2.13.1", features = ["custom-protocol", "image-png", "tray-icon"] }
 tauri-build = "2.8.1"
+tauri-plugin-dialog = "2.9.0"
 tauri-plugin-single-instance = "2.5.5"
 tauri-winrt-notification = "0.9.0"
 tempfile = "3.27.0"

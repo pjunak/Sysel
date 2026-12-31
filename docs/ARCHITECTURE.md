@@ -53,6 +53,8 @@ not happen.
 | `plan` | Which backup is due: set times, retries, skipped days. Pure calculation |
 | `status` | The state in words, for the tray and the window |
 | `tray` | Icon and menu |
+| `window` | Opens the window. It is gone, with all its memory, once closed |
+| `commands` | What the window can ask for |
 | `system` | What only Windows can do: full-screen check, registry, notifications |
 
 The worker looks at the clock, the settings and the history every 30 seconds. It
@@ -68,6 +70,11 @@ A failure that may go away by itself is tried again after 5 and after 30 minutes
 Only then is the user told. Everything else is reported at once, since repeating a
 refused sign-in could get the computer blocked. A backup that was cut short because
 the app or Windows closed is due again at the next start.
+
+The window is a small React app in `ui/`, shown by the WebView2 of Windows. It has
+no logic of its own: it asks for data, shows it and sends requests. `api.ts` lists
+all of them and must match `commands.rs`. The app checks everything that arrives,
+as it does with a settings file that was edited by hand.
 
 ## Decisions
 

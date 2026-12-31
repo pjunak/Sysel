@@ -35,6 +35,8 @@ keep that safe first, then favour simple, clear code.
 - Every public item has a doc comment. Comments explain why, not what.
 - `agent.py` runs on other people's servers: Python 3.7, standard library only,
   and it never changes the folder that it reads.
+- In the window, pages contain no styling: use the parts in `components.tsx`, and
+  colours only from the top of `styles.css`.
 - Add a dependency only if it clearly beats a few lines of code.
 - Name tests after the behaviour they check.
 
@@ -45,6 +47,15 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo deny check
+```
+
+The app contains its window, so build that first. In `crates/sysel-app/ui`:
+
+```sh
+npm ci
+npm test
+npm run build                      # also checks the types
+npm run dev                        # the window in a browser, with made-up data
 ```
 
 CI runs them on Linux and Windows. The tests in `crates/sysel-core/tests/` run the

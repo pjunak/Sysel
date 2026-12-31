@@ -1,45 +1,85 @@
 //! Puts the parts together: the worker, the tray and the messages.
 
+mod commands;
 mod plan;
 mod status;
 mod system;
 mod tray;
+mod window;
 mod worker;
 
 use std::error::Error;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use sysel_core::config::default_folder;
-use tauri::{AppHandle, Manager, RunEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
 
+use commands::Backend;
 use status::Status;
 use system::Click;
 use tray::Tray;
+use window::WebviewFolder;
 use worker::{Desktop, Files, Notice, Worker};
 
 /// Runs the app until the user quits it.
 pub fn start() -> Result<(), Box<dyn Error>> {
     let options = Options::from_args(std::env::args().skip(1))?;
-    let files = Files::in_folder(options.folder);
+    let webview = options.folder.as_ref().map(|folder| folder.join("webview"));
+    let folder = options.folder.or_else(default_folder);
+    let files = Files::in_folder(folder.ok_or("there is no folder for the settings")?);
     let app = tauri::Builder::default()
         // The first plugin, so that a second start ends before it does anything.
-        .plugin(tauri_plugin_single_instance::init(|_, _, _| {}))
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            window::open(app, "overview");
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::archive_state,
+            commands::history,
+            commands::measure,
+            commands::pause,
+            commands::pick_folder,
+            commands::rehearse,
+            commands::remove_job,
+            commands::restore,
+            commands::run_now,
+            commands::save_general,
+            commands::save_job,
+            commands::set_pinned,
+            commands::settings,
+            commands::show_in_explorer,
+            commands::show_settings_file,
+            commands::skip_today,
+            commands::start_with_windows,
+            commands::status,
+            commands::stop,
+            commands::stop_task,
+            commands::usage,
+        ])
         .setup(move |app| {
             let handle = app.handle().clone();
             // Without a name, notifications still work, if less nicely.
             if let Err(error) = system::register_name() {
                 eprintln!("Warning: {error}");
             }
-            let worker = Worker::new(files, Windows(handle.clone()));
+            let worker = Worker::new(files.clone(), Windows(handle.clone()));
             app.manage(worker.clone());
-            app.manage(Tray::new(&handle, worker.clone())?);
+            app.manage(Backend::new(files, worker.clone()));
+            app.manage(WebviewFolder(webview));
+            app.manage(TraySlot(Mutex::new(None)));
+            show_tray(&handle);
             app.manage(Thread(Mutex::new(Some(worker.start()?))));
+            if !options.in_tray {
+                window::open(&handle, "overview");
+            }
             Ok(())
         })
         .build(tauri::generate_context!())?;
     app.run(|app, event| match event {
-        // The app lives in the tray, without any window.
+        // The app stays in the tray when its window is closed.
         RunEvent::ExitRequested {
             code: None, api, ..
         } => api.prevent_exit(),
@@ -47,6 +87,40 @@ pub fn start() -> Result<(), Box<dyn Error>> {
         _ => {}
     });
     Ok(())
+}
+
+/// The tray, once it is there.
+struct TraySlot(Mutex<Option<Tray>>);
+
+impl TraySlot {
+    fn lock(&self) -> MutexGuard<'_, Option<Tray>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Puts the icon into the tray. Needs the main thread.
+///
+/// Right after signing in, the taskbar may not be there yet. Backups must run
+/// anyway, so this tries again later.
+fn show_tray(app: &AppHandle) {
+    const TRY_AGAIN: Duration = Duration::from_secs(10);
+
+    let worker = app.state::<Worker>();
+    let tray = Tray::new(app, worker.inner().clone())
+        .and_then(|tray| tray.show(&worker.status()).map(|()| tray));
+    match tray {
+        Ok(tray) => *app.state::<TraySlot>().lock() = Some(tray),
+        Err(error) => {
+            eprintln!("Warning: there is no tray icon: {error}");
+            let app = app.clone();
+            thread::spawn(move || {
+                thread::sleep(TRY_AGAIN);
+                let handle = app.clone();
+                // It fails only while the app is closing.
+                let _ = app.run_on_main_thread(move || show_tray(&handle));
+            });
+        }
+    }
 }
 
 /// Stops a running backup and waits until it has cleaned up.
@@ -64,26 +138,29 @@ fn finish(app: &AppHandle) {
 }
 
 /// The worker's thread, to wait for at the end.
-struct Thread(Mutex<Option<std::thread::JoinHandle<()>>>);
+struct Thread(Mutex<Option<thread::JoinHandle<()>>>);
 
 /// What the app was started with.
 struct Options {
-    folder: PathBuf,
+    /// Another folder for all data than the usual one.
+    folder: Option<PathBuf>,
+    in_tray: bool,
 }
 
 impl Options {
     fn from_args(mut args: impl Iterator<Item = String>) -> Result<Self, Box<dyn Error>> {
-        let mut folder = default_folder();
+        let mut options = Self {
+            folder: None,
+            in_tray: false,
+        };
         while let Some(arg) = args.next() {
             match arg.as_str() {
-                // Another folder for the settings and the history.
-                "--folder" => folder = args.next().map(PathBuf::from),
-                system::IN_TRAY => {}
+                "--folder" => options.folder = args.next().map(PathBuf::from),
+                system::IN_TRAY => options.in_tray = true,
                 other => return Err(format!("unknown option {other}").into()),
             }
         }
-        let folder = folder.ok_or("there is no folder for the settings")?;
-        Ok(Self { folder })
+        Ok(options)
     }
 }
 
@@ -100,7 +177,11 @@ impl Desktop for Windows {
         // Not waiting for the main thread matters: at the end, that one waits for
         // the worker.
         let shown = self.0.run_on_main_thread(move || {
-            if let Err(error) = app.state::<Tray>().show(&status) {
+            // The window may be closed. It asks for the state when it opens.
+            let _ = app.emit("status", &status);
+            if let Some(tray) = &*app.state::<TraySlot>().lock()
+                && let Err(error) = tray.show(&status)
+            {
                 eprintln!("Warning: {error}");
             }
         });
@@ -113,7 +194,7 @@ impl Desktop for Windows {
         let (app, job) = (self.0.clone(), notice.job.clone());
         let shown = system::notify(notice, move |click| match click {
             Click::TryAgain => app.state::<Worker>().run_now([job.clone()]),
-            Click::Open => {}
+            Click::Open => window::open(&app, "history"),
         });
         if let Err(error) = shown {
             eprintln!("Warning: {error}");

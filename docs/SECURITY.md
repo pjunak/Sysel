@@ -80,8 +80,11 @@ as plain text, so it must not contain a password.
   cryptography and the window do use it.
 - Data from outside is not trusted: tar entries, the report, manifests and
   messages from the server are checked or cleaned before use.
+- The window can only use what is in the program, never anything from the network,
+  and only the commands in `commands.rs`. A password typed there is passed on once
+  and not kept, but the browser component may leave traces in memory.
 - Errors, `Debug` output and logs never contain the recovery key or the password.
-- CI checks dependencies for known vulnerabilities and the repository for secrets.
+- CI checks all dependencies for known vulnerabilities and the repository for secrets.
 
 ## Reporting a problem
 
