@@ -4,6 +4,18 @@ targets = [
   "x86_64-pc-windows-msvc",
 ]
 
+[advisories]
+# Said here, because versions of cargo-deny disagree on what is usual.
+unmaintained = "all"
+ignore = [
+  { id = "RUSTSEC-2026-0374", reason = "basic-toml: age needs it, and only while compiling" },
+  # Moved into zbus 6. Only the Linux half of the single-instance plugin has them,
+  # and Sysel uses that plugin only on Windows, so they are never compiled.
+  { id = "RUSTSEC-2026-0370", reason = "zvariant: never compiled" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names: never compiled" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: never compiled" },
+]
+
 [licenses]
 allow = [
   "Apache-2.0",
