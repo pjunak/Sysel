@@ -213,6 +213,10 @@ export const api = {
   archiveState: (archive: string) => invoke<ArchiveState>('archive_state', { archive }),
   setPinned: (archive: string, pinned: boolean) =>
     invoke<void>('set_pinned', { archive, pinned }),
+  pickArchive: () => invoke<string | null>('pick_archive'),
+  /** The number of files, or nothing if only the checksum could be compared. */
+  verify: (archive: string, password: string, onStep: OnStep) =>
+    invoke<number | null>('verify', { archive, password, onStep: channel(onStep) }),
   restore: (archive: string, password: string, folder: string, onStep: OnStep) =>
     invoke<Restored>('restore', { archive, password, folder, onStep: channel(onStep) }),
   pickFolder: (title: string) => invoke<string | null>('pick_folder', { title }),

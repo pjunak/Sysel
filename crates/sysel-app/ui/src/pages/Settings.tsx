@@ -10,7 +10,8 @@ import {
   ScheduleFields,
   Section,
 } from '../components.tsx';
-import { useAction, useApp } from '../hooks.ts';
+import { size, spaceNeeded } from '../format.ts';
+import { useAction, useApp, useLoad } from '../hooks.ts';
 import { Connect } from '../parts/Connect.tsx';
 import { PasswordSettings } from '../parts/Password.tsx';
 import { UpdateSettings } from '../parts/Updates.tsx';
@@ -19,6 +20,8 @@ import { UpdateSettings } from '../parts/Updates.tsx';
 export function Settings() {
   const { settings, status, reload } = useApp();
   const { schedule, retention, app } = settings.config;
+  const history = useLoad(api.history, status.working);
+  const space = spaceNeeded(settings.config, history.value ?? []);
   const { error, run } = useAction();
 
   const change = (part: Partial<Pick<Config, 'schedule' | 'retention' | 'app'>>) =>
@@ -50,6 +53,11 @@ export function Settings() {
       <Section title="What to keep">
         <div className="panel stack wide">
           <RetentionFields value={retention} onChange={(retention) => change({ retention })} />
+          {space !== undefined && (
+            <p className="muted">
+              If your backups stay as large as they are now, that is {size(space)} at most.
+            </p>
+          )}
         </div>
       </Section>
       <Section title="Password">

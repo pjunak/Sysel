@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { RunRecord } from '../src/api.ts';
-import { day, duration, lastDays, lines, newId, passwordProblem, size } from '../src/format.ts';
+import type { Config, Job, RunRecord } from '../src/api.ts';
+import {
+  day,
+  duration,
+  lastDays,
+  lines,
+  newId,
+  passwordProblem,
+  size,
+  spaceNeeded,
+} from '../src/format.ts';
 
 const now = new Date(2026, 11, 30, 10, 0);
 
@@ -71,4 +80,23 @@ test('a new password must be long and typed twice', () => {
 
 test('paths to leave out can be typed in any style', () => {
   assert.deepEqual(lines(' cache\\images\\ \n\n/tmp/\r\n'), ['cache/images', 'tmp']);
+});
+
+test('the space needed is known once every backup has been made', () => {
+  const retention = { daily: 7, weekly: 4, monthly: 12 };
+  const job = (id: string, own?: Job['retention']): Job => ({
+    id,
+    name: id,
+    destination: 'E:/',
+    encrypt: true,
+    retention: own,
+    source: { kind: 'local', folder: 'C:/', exclude: [] },
+  });
+  const config = {
+    retention,
+    jobs: [job('a'), job('b', { daily: 0, weekly: 0, monthly: 0 })],
+  } as unknown as Config;
+  const [a, b] = [run('a', now, 'done'), run('b', now, 'done')];
+  assert.equal(spaceNeeded(config, [a]), undefined);
+  assert.equal(spaceNeeded(config, [run('b', now, 'failed'), a, b]), 23 + 1);
 });

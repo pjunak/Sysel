@@ -14,6 +14,7 @@ import {
 } from '../components.tsx';
 import { newId, passwordProblem } from '../format.ts';
 import { useAction, useApp } from '../hooks.ts';
+import { OtherArchive } from '../parts/Archive.tsx';
 import { Connect } from '../parts/Connect.tsx';
 import { NO_PASSWORD, NewPasswordFields, PasswordAdvice } from '../parts/Password.tsx';
 
@@ -115,6 +116,7 @@ export function Setup() {
             </Button>
           </div>
           <Problem text={error} />
+          <OtherArchive />
         </Page>
       );
 

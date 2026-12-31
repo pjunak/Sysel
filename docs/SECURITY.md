@@ -40,8 +40,8 @@ it is meant to protect against, how, and where that ends.
 - **Names in the history.** `history.jsonl`, next to the settings, names files that
   could not be read. It stays on this computer.
 - **Reading back from memory.** The check after writing may be served from the
-  system's cache and not from the disk itself. `sysel verify` at a later time is
-  the stronger test.
+  system's cache and not from the disk itself. Checking a backup again later, in the
+  history or with `sysel verify`, is the stronger test.
 
 ## Keys
 

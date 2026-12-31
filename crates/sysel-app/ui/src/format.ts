@@ -62,12 +62,27 @@ export function result(record: RunRecord): string {
 export function step(step: Step): string {
   switch (step.kind) {
     case 'starting':
-      return 'Connecting.';
+      return 'Starting.';
     case 'copying':
       return `Reading ${step.folder || 'files'}, ${size(step.bytes)} so far.`;
     case 'checking':
       return `Checking, ${size(step.bytes)} of ${size(step.total)}.`;
   }
+}
+
+/**
+ * The most space that all kept backups will take, if they stay as large as the last
+ * ones. Nothing if one of them has never been made.
+ */
+export function spaceNeeded(config: Config, records: RunRecord[]): number | undefined {
+  let bytes = 0;
+  for (const job of config.jobs) {
+    const last = records.find((record) => record.job === job.id && record.result === 'done');
+    if (last?.result !== 'done') return undefined;
+    const { daily, weekly, monthly } = job.retention ?? config.retention;
+    bytes += last.size * Math.max(1, daily + weekly + monthly);
+  }
+  return bytes || undefined;
 }
 
 /** Where the files of a backup come from. */

@@ -11,7 +11,7 @@ use sysel_core::archive::{self, Restored};
 use sysel_core::config::{App, Id, Job, Server, Source};
 use sysel_core::crypto::{MIN_PASSWORD_CHARS, RecoveryKey};
 use sysel_core::history::{History, Record};
-use sysel_core::secrecy::SecretString;
+use sysel_core::secrecy::{ExposeSecret, SecretString};
 use sysel_core::source::{self, HostKey, Sizes, default_ssh};
 use sysel_core::{
     CancelToken, Config, Error, Note, Report, Result, Retention, Run, Schedule, disk,
@@ -434,7 +434,7 @@ pub async fn rehearse(
     .await
 }
 
-/// Stops [`rehearse`] or [`restore`].
+/// Stops [`rehearse`], [`verify`] or [`restore`].
 #[tauri::command]
 pub fn stop_task(backend: State<'_, Backend>) {
     backend.begin_task();
@@ -484,7 +484,7 @@ pub async fn usage(backend: State<'_, Backend>) -> Answer<Vec<Usage>> {
     .await
 }
 
-/// What can be done with an archive from the history.
+/// What can be done with an archive.
 #[derive(Serialize)]
 pub struct ArchiveState {
     /// It may have been deleted since, or its disk is not connected.
@@ -518,6 +518,66 @@ pub async fn set_pinned(archive: PathBuf, pinned: bool) -> Answer<()> {
     slowly(move || archive::set_pinned(&archive, pinned)).await
 }
 
+/// Lets the user choose an archive, for example one from another computer.
+#[tauri::command]
+pub async fn pick_archive(app: AppHandle) -> Answer<Option<PathBuf>> {
+    slowly(move || {
+        let chosen = app
+            .dialog()
+            .file()
+            .set_title("Choose a backup file")
+            .add_filter("Sysel backups", &["age", "zst"])
+            .blocking_pick_file();
+        Ok(chosen.and_then(|file| file.into_path().ok()))
+    })
+    .await
+}
+
+/// The key for `archive`, if it needs one.
+fn key_for(files: &Files, archive: &Path, password: &SecretString) -> Result<Option<RecoveryKey>> {
+    if !archive::is_encrypted(archive)? {
+        return Ok(None);
+    }
+    // Without readable settings, the key next to the archive still works.
+    let locked = files
+        .load_config()
+        .ok()
+        .and_then(|config| config.locked_key);
+    archive::unlock(archive, password, locked.as_ref()).map(Some)
+}
+
+/// Checks that an archive is undamaged. Returns the number of files in it, or
+/// `None` if there was no password and so only the checksum could be compared.
+#[tauri::command]
+pub async fn verify(
+    backend: State<'_, Backend>,
+    archive: PathBuf,
+    password: String,
+    on_step: Channel<Step>,
+) -> Answer<Option<u64>> {
+    let (files, cancel) = (backend.files.clone(), backend.begin_task());
+    let password = SecretString::from(password);
+    let task = backend.worker.begin_task();
+    slowly(move || {
+        let _task = task;
+        let key = if password.expose_secret().is_empty() {
+            None
+        } else {
+            key_for(&files, &archive, &password)?
+        };
+        let report = archive::verify(
+            &archive,
+            key.as_ref(),
+            &cancel,
+            &mut Step::sender(move |step| {
+                let _ = on_step.send(step);
+            }),
+        )?;
+        Ok(report.map(|report| report.files))
+    })
+    .await
+}
+
 /// Where the files went, and what is missing.
 #[derive(Serialize)]
 pub struct RestoredTo {
@@ -542,16 +602,7 @@ pub async fn restore(
     let task = backend.worker.begin_task();
     slowly(move || {
         let _task = task;
-        let key = if archive::is_encrypted(&archive)? {
-            // Without readable settings, the key next to the archive still works.
-            let locked = files
-                .load_config()
-                .ok()
-                .and_then(|config| config.locked_key);
-            Some(archive::unlock(&archive, &password, locked.as_ref())?)
-        } else {
-            None
-        };
+        let key = key_for(&files, &archive, &password)?;
         let folder = folder.join(restored_name(&archive));
         let Restored {
             files,

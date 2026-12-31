@@ -42,6 +42,10 @@ put the backups, and the password that opens them. Save that password in a passw
 manager and on paper. **Without it, nobody can open the encrypted backups.** After
 that, Sysel lives in the tray.
 
+If that computer is gone, install Sysel on another one, choose Open a backup file on
+its first page, and enter the password. The backup needs the `sysel-key-….age` file
+from the same folder, so always copy the whole folder.
+
 To build the app yourself, you need [Rust](https://rustup.rs), whose right version
 installs itself, and [Node.js](https://nodejs.org). Such a copy does not look for
 updates.

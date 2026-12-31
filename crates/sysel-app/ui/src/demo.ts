@@ -202,6 +202,8 @@ const answers: Record<string, (args: any) => unknown> = {
     pinned: false,
     encrypted: String(archive).endsWith('.age'),
   }),
+  pick_archive: () => 'F:\\Old PC\\documents_20261224T190000Z.tar.zst.age',
+  verify: ({ password }) => (password ? 91 : null),
   pick_folder: () => 'C:\\Users\\me\\Desktop',
   restore: () => ({
     folder: 'C:\\Users\\me\\Desktop\\documents',

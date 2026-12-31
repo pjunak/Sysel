@@ -51,6 +51,7 @@ pub fn start() -> Result<(), Box<dyn Error>> {
             commands::look_for_update,
             commands::measure,
             commands::pause,
+            commands::pick_archive,
             commands::pick_folder,
             commands::rehearse,
             commands::remove_job,
@@ -74,6 +75,7 @@ pub fn start() -> Result<(), Box<dyn Error>> {
             commands::trust,
             commands::updates,
             commands::usage,
+            commands::verify,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
