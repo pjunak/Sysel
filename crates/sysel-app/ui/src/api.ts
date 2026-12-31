@@ -22,6 +22,7 @@ export interface AppSettings {
   notify_success: boolean;
   look_for_updates: boolean;
   install_updates: boolean;
+  updates_wait_for_full_screen: boolean;
 }
 
 export interface Server {

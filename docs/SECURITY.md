@@ -30,9 +30,10 @@ it is meant to protect against, how, and where that ends.
   does not prove who wrote them. The checksum finds damage, not deliberate change.
 - **A server that has been taken over.** It can send false data. Older backups
   are the remedy.
-- **A stolen signing key or GitHub account.** The release workflow signs with a key
-  that GitHub stores as a secret. Whoever takes over the account can use it and send
-  any program to installed copies. See [RELEASING.md](RELEASING.md).
+- **A stolen signing key.** Whoever has it, its password and the GitHub account can
+  send any program to installed copies. The key is only on the owner's computer, see
+  [RELEASING.md](RELEASING.md). Taking over the account alone endangers new users,
+  who download the installer from there, but not installed copies.
 - **The first download.** The installer has no certificate from Microsoft's list, so
   Windows warns about an unknown publisher. Download it only from the releases of
   this repository.

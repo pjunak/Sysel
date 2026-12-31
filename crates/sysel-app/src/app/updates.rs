@@ -11,6 +11,7 @@ use std::{io, thread};
 
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
+use sysel_core::config::App;
 use tauri::AppHandle;
 use tauri::utils::platform::bundle_type;
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -80,11 +81,16 @@ impl Updates {
             .map(drop)
     }
 
+    /// What to show. A version that is on the screen needs no message any more.
     pub fn state(&self) -> State {
+        let found = self.version_found();
+        if let Some(version) = &found {
+            self.0.worker.is_news(version);
+        }
         State {
             version: self.0.app.package_info().version.to_string(),
             possible: self.is_possible(),
-            found: self.found().as_ref().map(|update| update.version.clone()),
+            found,
         }
     }
 
@@ -135,7 +141,7 @@ impl Updates {
 
     /// Opens the page that says what is new.
     pub fn show_changes(&self) -> Answer<()> {
-        let Some(version) = self.state().found else {
+        let Some(version) = self.version_found() else {
             return Ok(());
         };
         Command::new("explorer.exe")
@@ -159,6 +165,10 @@ impl Updates {
         self.0.found.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn version_found(&self) -> Option<String> {
+        self.found().as_ref().map(|update| update.version.clone())
+    }
+
     fn work(&self) {
         thread::sleep(SETTLE);
         let mut next = Timestamp::now();
@@ -167,19 +177,18 @@ impl Updates {
             if let Ok(config) = self.0.files.load_config() {
                 let now = Timestamp::now();
                 if config.app.look_for_updates && now >= next {
-                    next = now + self.look_by_itself(config.app.install_updates);
+                    next = now + self.look_by_itself();
                 }
-                if config.app.install_updates
-                    && self.found().is_some()
+                if let Some(version) = self.version_found()
+                    // Whoever has the window open can see it there.
                     && !window::is_open(&self.0.app)
-                    && !system::is_full_screen()
-                    && !self.0.worker.is_busy()
-                    && let Err(error) =
-                        tauri::async_runtime::block_on(self.install(system::IN_TRAY))
+                    && may_disturb(&config.app, system::is_full_screen())
                 {
-                    eprintln!("Warning: {error}");
-                    // Not again before the next look, or it would go on all day.
-                    *self.found() = None;
+                    if config.app.install_updates {
+                        self.install_by_itself();
+                    } else if self.0.worker.is_news(&version) {
+                        self.announce(&version);
+                    }
                 }
             }
             thread::sleep(TICK);
@@ -187,31 +196,59 @@ impl Updates {
     }
 
     /// Returns how long to wait before the next time.
-    fn look_by_itself(&self, installs: bool) -> SignedDuration {
+    fn look_by_itself(&self) -> SignedDuration {
         if let Err(error) = tauri::async_runtime::block_on(self.look()) {
             // Mostly there is just no network. The user need not know.
             eprintln!("Warning: {error}");
             return TRY_AGAIN;
         }
-        if let Some(version) = self.state().found
-            && !installs
-            && self.0.worker.is_news(&version)
-        {
-            let app = self.0.app.clone();
-            let shown = system::tell(
-                &format!("Sysel {version} is ready"),
-                "Install it in the settings when it suits you.",
-                move || window::open(&app, "settings"),
-            );
-            if let Err(error) = shown {
-                eprintln!("Warning: {error}");
-            }
-        }
         LOOK_AGAIN
     }
+
+    fn install_by_itself(&self) {
+        if self.0.worker.is_busy() {
+            return;
+        }
+        if let Err(error) = tauri::async_runtime::block_on(self.install(system::IN_TRAY)) {
+            eprintln!("Warning: {error}");
+            // Not again before the next look, or it would go on all day.
+            *self.found() = None;
+        }
+    }
+
+    fn announce(&self, version: &str) {
+        let app = self.0.app.clone();
+        let shown = system::tell(
+            &format!("Sysel {version} is ready"),
+            "Install it in the settings when it suits you.",
+            move || window::open(&app, "settings"),
+        );
+        if let Err(error) = shown {
+            eprintln!("Warning: {error}");
+        }
+    }
+}
+
+/// Whether an update may show itself now, or restart the app.
+fn may_disturb(settings: &App, full_screen: bool) -> bool {
+    !(full_screen && settings.updates_wait_for_full_screen)
 }
 
 /// Some messages of the updater end with a full stop, and some do not.
 fn failed(what: &str, error: &tauri_plugin_updater::Error) -> String {
     format!("{what}: {}.", error.to_string().trim_end_matches('.'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn updates_leave_a_game_alone_unless_the_user_says_otherwise() {
+        let mut settings = App::default();
+        assert!(may_disturb(&settings, false));
+        assert!(!may_disturb(&settings, true));
+        settings.updates_wait_for_full_screen = false;
+        assert!(may_disturb(&settings, true));
+    }
 }

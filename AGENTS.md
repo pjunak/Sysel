@@ -23,8 +23,8 @@ keep that safe first, then favour simple, clear code.
 - The recovery key is stored only locked with the user's password. The open key and
   the password never get into the settings, a log, an error or a command line.
 - An update is installed only if it is signed for exactly the version announced,
-  and never while a backup, a restore or a trial is running. Nobody but the owner
-  creates or sees the signing key.
+  and never while a backup, a restore or a trial is running. The signing key
+  stays on the owner's computer: never ask for it, or put it on GitHub.
 - Never accept an SSH host key, or switch off a check, on the user's behalf.
 - What could not be backed up is always reported.
 - Old backups must stay readable. Change a format only with a new version number.

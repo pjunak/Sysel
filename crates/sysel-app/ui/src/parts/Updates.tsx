@@ -1,14 +1,13 @@
 import { useState } from 'react';
 
-import { type Updates, api } from '../api.ts';
+import { type AppSettings, type Updates, api } from '../api.ts';
 import { Button, Check, LinkButton, Problem } from '../components.tsx';
 import { useAction, useLoad } from '../hooks.ts';
 
 /** Shows the version, and installs a newer one. */
 export function UpdateSettings(props: {
-  look: boolean;
-  install: boolean;
-  onChange: (change: { look_for_updates?: boolean; install_updates?: boolean }) => void;
+  app: AppSettings;
+  onChange: (change: Partial<AppSettings>) => void;
 }) {
   const [latest, setLatest] = useState<Updates>();
   const loaded = useLoad(api.updates);
@@ -27,13 +26,21 @@ export function UpdateSettings(props: {
       <Check
         label="Look for updates once a day"
         hint="This asks GitHub, which then sees your internet address."
-        checked={props.look}
+        checked={props.app.look_for_updates}
         onChange={(look_for_updates) => props.onChange({ look_for_updates })}
       />
       <Check
         label="Install updates by itself while asleep"
-        checked={props.install}
+        checked={props.app.install_updates}
         onChange={(install_updates) => props.onChange({ install_updates })}
+      />
+      <Check
+        label="Hold updates while a full-screen game or film is running"
+        hint="Messages about new versions wait too."
+        checked={props.app.updates_wait_for_full_screen}
+        onChange={(updates_wait_for_full_screen) =>
+          props.onChange({ updates_wait_for_full_screen })
+        }
       />
       <p className="muted">
         An update never interrupts a backup. Your settings and backups stay as they are.

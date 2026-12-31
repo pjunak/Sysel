@@ -35,7 +35,7 @@ export function Settings() {
         <div className="panel stack wide">
           <ScheduleFields value={schedule} onChange={(schedule) => change({ schedule })} />
           <Check
-            label="Wait while a full-screen game or film is running"
+            label="Hold backups while a full-screen game or film is running"
             checked={app.wait_for_full_screen}
             onChange={(wait_for_full_screen) => changeApp({ wait_for_full_screen })}
           />
@@ -68,11 +68,7 @@ export function Settings() {
       )}
       <Section title="Updates">
         <div className="panel stack wide">
-          <UpdateSettings
-            look={app.look_for_updates}
-            install={app.install_updates}
-            onChange={changeApp}
-          />
+          <UpdateSettings app={app} onChange={changeApp} />
         </div>
       </Section>
       <Section title="App">

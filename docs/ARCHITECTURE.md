@@ -83,7 +83,9 @@ Once a day, `updates` reads `latest.json` from the newest release on GitHub. Tha
 only announces a version, and the user decides, or has allowed it once for all.
 Then the installer is downloaded, its signature is checked, `Worker::hold` keeps
 backups from starting, and the app ends. The installer replaces the program and
-starts it again. Settings, history and backups are not in its folder.
+starts it again. Settings, history and backups are not in its folder. Unless the
+user says otherwise, an update and the message about it wait while a full-screen
+program is running.
 
 Only a copy from the installer does this, and only if `pubkey` in
 `tauri.conf.json` is set. A copy built by hand never asks GitHub for anything.

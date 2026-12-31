@@ -3,13 +3,16 @@
 A release is a Windows installer that is signed, so that installed copies can
 update themselves safely. Only the owner of the repository makes one.
 
+GitHub builds the installer, but the owner signs it on their own computer. So
+taking over the GitHub account is not enough to send a program to installed copies.
+
 ## Once: the signing key
 
-Whoever has this key can send a program to every computer that runs Sysel. Create
-it yourself, on your own computer, and give it to nobody.
+Whoever has this key can sign a program that installed copies accept. Create it
+yourself, and give it to nobody, not to GitHub either.
 
-1. In `crates/sysel-app/ui`, after `npm ci`, create it outside of the repository
-   and choose a long password:
+1. In `crates/sysel-app/ui`, after `npm ci`, create it outside of the repository.
+   It asks for a password. Choose a long one.
 
    ```sh
    npm run tauri -- signer generate --write-keys C:\path\of\your\choice\sysel.key
@@ -20,12 +23,9 @@ it yourself, on your own computer, and give it to nobody.
    then has to install the next version by hand.
 3. Put the content of `sysel.key.pub` into `pubkey` in
    `crates/sysel-app/tauri.conf.json` and commit that. It is not a secret.
-4. On GitHub, under Settings, Environments, create `release`. Limit it to tags
-   that match `v*`, add yourself as a required reviewer, and add two secrets:
-   `TAURI_SIGNING_PRIVATE_KEY` with the content of `sysel.key`, and
-   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 
-Without `pubkey`, the app still builds and installs, but never looks for updates.
+Without `pubkey`, the app still builds and installs, but never looks for updates,
+and the workflow refuses to draft a release.
 
 ## Every time
 
@@ -34,17 +34,24 @@ Without `pubkey`, the app still builds and installs, but never looks for updates
 2. Push the commit, then a tag for it: `git tag v0.2.0` and
    `git push origin v0.2.0`.
 3. [The workflow](../.github/workflows/release.yml) checks everything again, builds
-   the installer, and asks for your approval before it signs. The result is a
-   draft that nobody else sees.
-4. Install it from the draft and make a backup with it. Then edit the notes and
-   publish it. **Installed copies find it from that moment on.**
+   the installer and makes a draft that nobody else sees.
+4. Install it from the draft and make a backup with it.
+5. Sign it. This needs the [GitHub command line](https://cli.github.com), and asks
+   for the password of the key:
+
+   ```sh
+   node .github/sign.mjs v0.2.0 C:\path\of\your\choice\sysel.key
+   ```
+
+6. Edit the notes and publish the draft. **Installed copies find it from that
+   moment on.**
 
 To withdraw a version, publish a newer one. Installed copies never go back to an
 older one. Deleting the release stops only those that have not updated yet.
 
 ## Trying an installer
 
-Start the workflow by hand on GitHub, or build one here:
+Start the workflow by hand on GitHub, or build one here, in `crates/sysel-app/ui`:
 
 ```sh
 npm run tauri -- build --ci -- --locked

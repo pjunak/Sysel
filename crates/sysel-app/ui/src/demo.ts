@@ -20,6 +20,7 @@ const settings: Settings = {
       notify_success: false,
       look_for_updates: true,
       install_updates: false,
+      updates_wait_for_full_screen: true,
     },
     servers: [{ id: 'home', address: 'me@example.com' }],
     jobs: [
