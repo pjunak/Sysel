@@ -69,7 +69,7 @@ impl Run<'_> {
 
         let retention = self.config.retention_of(self.job);
         let (deleted, cleanup_error) =
-            match archive::prune(folder, id, retention, &TimeZone::system()) {
+            match archive::prune(folder, id, retention, &TimeZone::system(), &backup.path) {
                 Ok(deleted) => (deleted, None),
                 Err(error) => (Vec::new(), Some(error)),
             };

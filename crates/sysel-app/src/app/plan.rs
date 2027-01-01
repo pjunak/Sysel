@@ -19,6 +19,9 @@ use sysel_core::{Config, Result, replace_file};
 const RETRY_AFTER: [SignedDuration; 2] =
     [SignedDuration::from_mins(5), SignedDuration::from_mins(30)];
 
+/// A skipped run is at most a day ahead, and a day can have 25 hours.
+const LONGEST_SKIP: SignedDuration = SignedDuration::from_hours(25);
+
 /// What the app remembers when it is closed. It is stored next to the settings.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -73,14 +76,20 @@ impl Memory {
     }
 
     /// Notices new backups and forgets removed ones.
+    ///
+    /// It also forgets times that lie too far ahead. They are from a clock that was
+    /// wrong, and nothing would run until then.
     pub fn follow(&mut self, jobs: &[Job], now: Timestamp) {
         let known = |id: &Id| jobs.iter().any(|job| job.id == *id);
         self.added.retain(|id, _| known(id));
-        self.handled.retain(|id, _| known(id));
-        self.retries.retain(|id, _| known(id));
+        self.handled
+            .retain(|id, time| known(id) && *time <= now + LONGEST_SKIP);
+        self.retries
+            .retain(|id, retry| known(id) && retry.at <= now + RETRY_AFTER[1]);
         self.read_bytes.retain(|id, _| known(id));
         for job in jobs {
-            self.added.entry(job.id.clone()).or_insert(now);
+            let added = self.added.entry(job.id.clone()).or_insert(now);
+            *added = now.min(*added);
         }
     }
 
@@ -93,7 +102,8 @@ impl Memory {
             .records
             .iter()
             .filter(|record| record.job == job.id)
-            .map(|record| record.started);
+            .map(|record| record.started)
+            .filter(|started| *started <= plan.now);
         let handled = self.handled.get(&job.id).copied();
         let added = self.added.get(&job.id).copied().unwrap_or(plan.now);
         plan.config
@@ -322,6 +332,31 @@ mod tests {
         day.finish("2026-12-29T20:00:00", Ending::TryAgain);
         day.plan("2026-12-29T20:01:00", |m, p| m.skip_today(p));
         day.expect_next("2026-12-29T20:01:00", "2026-12-30T20:00:00");
+    }
+
+    #[test]
+    fn a_clock_that_was_wrong_does_not_stop_the_backups() {
+        let mut day = Day::new();
+        let wrong = "2031-05-05T20:00:00";
+        day.memory.follow(&day.config.jobs, at(wrong));
+        day.finish(wrong, Ending::TryAgain);
+        let record = Record {
+            job: day.config.jobs[0].id.clone(),
+            started: at(wrong),
+            finished: at(wrong),
+            result: sysel_core::history::RunResult::Stopped,
+        };
+
+        let now = at("2026-12-30T10:00:00");
+        day.memory.follow(&day.config.jobs, now);
+        let plan = Plan {
+            config: &day.config,
+            records: &[record],
+            now,
+            zone: &TimeZone::UTC,
+        };
+        let next = day.memory.next(&plan, &day.config.jobs[0]);
+        assert_eq!(next, at("2026-12-29T20:00:00"));
     }
 
     #[test]

@@ -148,11 +148,15 @@ pub fn set_pinned(archive: &Path, pinned: bool) -> Result<()> {
 ///
 /// It touches only archives whose name and manifest both show that Sysel made
 /// them for this job, and never a pinned one. Returns what was deleted.
+///
+/// `new` is the backup that was just made. It stays even if the clock was wrong
+/// and it looks like the oldest of all.
 pub(crate) fn prune(
     folder: &Path,
     job: &Id,
     retention: &Retention,
     zone: &TimeZone,
+    new: &Path,
 ) -> Result<Vec<PathBuf>> {
     let backups = list(folder, job)?.backups;
     let times: Vec<_> = backups.iter().map(|backup| backup.created).collect();
@@ -162,7 +166,7 @@ pub(crate) fn prune(
     for backup in backups {
         // Ask again: the user may have pinned it a moment ago.
         let pinned = || read_manifest(&backup.path).is_none_or(|manifest| manifest.pinned);
-        if kept.contains(&backup.created) || pinned() {
+        if backup.path == new || kept.contains(&backup.created) || pinned() {
             continue;
         }
         // The archive goes first: a manifest on its own is harmless, but an
@@ -284,6 +288,24 @@ mod tests {
     }
 
     #[test]
+    fn a_new_backup_stays_even_if_the_clock_was_wrong() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        let job = id("apps");
+        let older = fake(folder, &job, "2026-12-30T19:00:00Z", false);
+        let newer = fake(folder, &job, "2026-12-31T19:00:00Z", false);
+        let just_made = fake(folder, &job, "2001-01-01T00:00:00Z", false);
+        let newest_only = Retention {
+            daily: 1,
+            weekly: 0,
+            monthly: 0,
+        };
+        let deleted = prune(folder, &job, &newest_only, &TimeZone::UTC, &just_made).unwrap();
+        assert_eq!(deleted, [older]);
+        assert!(newer.exists() && just_made.exists());
+    }
+
+    #[test]
     fn pruning_touches_only_its_own_old_backups() {
         let folder = tempfile::tempdir().unwrap();
         let folder = folder.path();
@@ -300,7 +322,7 @@ mod tests {
             weekly: 0,
             monthly: 0,
         };
-        let deleted = prune(folder, &job, &newest_only, &TimeZone::UTC).unwrap();
+        let deleted = prune(folder, &job, &newest_only, &TimeZone::UTC, &new).unwrap();
 
         assert_eq!(deleted, std::slice::from_ref(&old));
         assert!(!old.exists() && !manifest_path(&old).exists());
