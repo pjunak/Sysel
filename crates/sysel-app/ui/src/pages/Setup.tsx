@@ -33,6 +33,8 @@ export function Setup() {
   const [time, setTime] = useState(config.schedule.time.slice(0, 5));
   const [encrypt, setEncrypt] = useState(true);
   const [password, setPassword] = useState(NO_PASSWORD);
+  /** The password that is in use already, if saving the rest failed the first time. */
+  const [created, setCreated] = useState<string>();
   const [autostart, setAutostart] = useState(true);
   const { busy, error, run } = useAction();
 
@@ -62,8 +64,12 @@ export function Setup() {
       };
       const { retention, app, schedule } = config;
       await api.saveGeneral({ retention, app, schedule: { ...schedule, time: `${time}:00` } });
-      if (encrypt && needsPassword && !(await api.settings()).hasPassword) {
-        await api.createPassword(password.password);
+      const chosen = password.password;
+      if (encrypt && needsPassword && chosen !== created) {
+        if (created === undefined) await api.createPassword(chosen);
+        else await api.changePassword(created, chosen);
+        setCreated(chosen);
+        await reload();
       }
       await api.saveJob(job, true);
       if (autostart) await api.startWithWindows(true);

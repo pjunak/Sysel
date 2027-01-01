@@ -107,7 +107,9 @@ function TaskDialog(props: {
       ref={dialog}
       aria-label={props.title}
       onClose={props.onClose}
-      // Escape would hide a task that goes on.
+      // Escape would hide a task that goes on. The browser lets a page refuse the
+      // `cancel` event only once, so the key has to be stopped as well.
+      onKeyDown={(event) => props.busy && event.key === 'Escape' && event.preventDefault()}
       onCancel={(event) => props.busy && event.preventDefault()}
     >
       <form

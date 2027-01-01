@@ -15,7 +15,7 @@ use jiff::tz::TimeZone;
 use sysel_core::config::{Id, Job};
 use sysel_core::history::{History, Record, RunResult};
 use sysel_core::source::default_ssh;
-use sysel_core::{CancelToken, Config, Error, Outcome, Progress, Result, Run};
+use sysel_core::{CancelToken, Config, Error, Outcome, Progress, Report, Result, Run};
 
 use super::plan::{Ending, Memory, Plan};
 use super::status::{Status, Step, Working, last_good, sentence};
@@ -438,7 +438,7 @@ impl Worker {
             Ok(outcome) if app.notify_success => Notice {
                 job: job.id.clone(),
                 title: format!("{} is backed up", job.name),
-                text: format!("{} files, saved and checked.", outcome.report.files),
+                text: success_text(&outcome.report),
                 failed: false,
             },
             Err(error) if app.notify_failure && !again && !matches!(error, Error::Cancelled) => {
@@ -487,6 +487,16 @@ impl State {
             || self.held
             || self.tasks > 0
             || !self.requests.is_empty()
+    }
+}
+
+/// What a message about a good backup says, including what is missing from it.
+fn success_text(report: &Report) -> String {
+    let saved = format!("{} files, saved and checked.", report.files);
+    match report.skipped_total {
+        0 => saved,
+        1 => format!("{saved} 1 more could not be read."),
+        missing => format!("{saved} {missing} more could not be read."),
     }
 }
 
@@ -730,6 +740,17 @@ mod tests {
         assert!(fixture.worker.is_news("0.3.0"));
         let memory = Memory::load(&fixture.folder.path().join("state.json"));
         assert_eq!(memory.announced, "0.3.0");
+    }
+
+    #[test]
+    fn a_message_about_a_good_backup_says_what_is_missing() {
+        let mut report = Report {
+            files: 10,
+            ..Report::default()
+        };
+        assert_eq!(success_text(&report), "10 files, saved and checked.");
+        report.skipped_total = 5;
+        assert!(success_text(&report).ends_with("5 more could not be read."));
     }
 
     #[test]

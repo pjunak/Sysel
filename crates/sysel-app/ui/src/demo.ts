@@ -205,13 +205,16 @@ const answers: Record<string, (args: any) => unknown> = {
   pick_archive: () => 'F:\\Old PC\\documents_20261224T190000Z.tar.zst.age',
   verify: ({ password }) => (password ? 91 : null),
   pick_folder: () => 'C:\\Users\\me\\Desktop',
-  restore: () => ({
-    folder: 'C:\\Users\\me\\Desktop\\documents',
-    files: 91,
-    skipped: [],
-    missing: [],
-    missing_total: 0,
-  }),
+  restore: async () => {
+    await pause(3000);
+    return {
+      folder: 'C:\\Users\\me\\Desktop\\documents',
+      files: 91,
+      skipped: [],
+      missing: [],
+      missing_total: 0,
+    };
+  },
 };
 
 /** Add `?new` to the address to see the first start. */

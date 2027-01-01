@@ -136,7 +136,7 @@ impl Status {
         self.working = Some(working.job.clone());
         self.title = format!("Backing up {}", working.name);
         self.detail = match &working.step {
-            Step::Starting => "Connecting.".into(),
+            Step::Starting => "Starting.".into(),
             Step::Copying { bytes, folder } => {
                 let what = if folder.is_empty() {
                     "files"
