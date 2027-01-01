@@ -247,6 +247,20 @@ export function FolderField(props: {
   );
 }
 
+/** Paths to leave out, as text. See `lines`. */
+export function ExcludeField(props: { value: string; onChange: (text: string) => void }) {
+  return (
+    <Field label="Leave out, one per line" hint="Paths inside the folder, as deep as you like.">
+      <textarea
+        value={props.value}
+        placeholder={'cache/images\nold'}
+        spellCheck={false}
+        onChange={(event) => props.onChange(event.target.value)}
+      />
+    </Field>
+  );
+}
+
 export function ScheduleFields(props: {
   value: Schedule;
   onChange: (schedule: Schedule) => void;

@@ -6,10 +6,12 @@ import {
   day,
   disks,
   duration,
+  keeps,
   lastDays,
   lines,
   newId,
   passwordProblem,
+  rhythm,
   size,
   spaceNeeded,
 } from '../src/format.ts';
@@ -123,4 +125,16 @@ test('backups on the same disk are added up', () => {
     { name: 'E:', backups: 15, disk },
     { name: 'F:', backups: 0, disk: null },
   ]);
+});
+
+test('the rules of a backup are told in words', () => {
+  const schedule = { every_days: 1, time: '20:00:00', catch_up: true };
+  assert.equal(rhythm(schedule), 'every day at 20:00');
+  assert.equal(rhythm({ ...schedule, every_days: 7 }), 'every 7 days at 20:00');
+  assert.equal(
+    keeps({ daily: 7, weekly: 4, monthly: 12 }),
+    'one copy for each of the last 7 days, 4 weeks and 12 months',
+  );
+  assert.equal(keeps({ daily: 3, weekly: 0, monthly: 0 }), 'one copy for each of the last 3 days');
+  assert.equal(keeps({ daily: 0, weekly: 0, monthly: 0 }), 'only the newest copy');
 });

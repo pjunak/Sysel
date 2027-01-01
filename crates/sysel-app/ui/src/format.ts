@@ -1,6 +1,6 @@
 // Turns data into words. Nothing here touches the screen, so it can be tested.
 
-import type { Config, Copy, Job, RunRecord, Step, Usage } from './api.ts';
+import type { Config, Copy, Job, Retention, RunRecord, Schedule, Step, Usage } from './api.ts';
 
 /** A size for people, such as `1.4 GB`. The app counts the same way. */
 export function size(bytes: number): string {
@@ -83,6 +83,26 @@ export function spaceNeeded(config: Config, records: RunRecord[]): number | unde
     bytes += last.size * Math.max(1, daily + weekly + monthly);
   }
   return bytes || undefined;
+}
+
+/** When backups run, such as `every day at 20:00`. */
+export function rhythm({ every_days, time }: Schedule): string {
+  const days = every_days === 1 ? 'every day' : `every ${every_days} days`;
+  return `${days} at ${time.slice(0, 5)}`;
+}
+
+/** How many copies are kept, and so for how long. */
+export function keeps({ daily, weekly, monthly }: Retention): string {
+  const parts = [
+    daily > 0 && count(daily, 'day'),
+    weekly > 0 && count(weekly, 'week'),
+    monthly > 0 && count(monthly, 'month'),
+  ].filter((part) => part !== false);
+  // The newest one always stays, whatever the rules say.
+  if (parts.length === 0) return 'only the newest copy';
+  const last = parts.pop();
+  const list = parts.length > 0 ? `${parts.join(', ')} and ${last}` : last;
+  return `one copy for each of the last ${list}`;
 }
 
 /** Where the files of a backup come from. */

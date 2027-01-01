@@ -6,6 +6,7 @@ import {
   Check,
   Choice,
   EncryptCheck,
+  ExcludeField,
   Field,
   FolderField,
   LinkButton,
@@ -13,7 +14,7 @@ import {
   Problem,
   SizeTable,
 } from '../components.tsx';
-import { newId, passwordProblem } from '../format.ts';
+import { keeps, lines, newId, passwordProblem } from '../format.ts';
 import { useAction, useApp } from '../hooks.ts';
 import { Connect } from '../parts/Connect.tsx';
 import { NO_PASSWORD, NewPasswordFields, PasswordAdvice } from '../parts/Password.tsx';
@@ -28,6 +29,9 @@ export function Setup() {
   const [needsPassword] = useState(config.public_key === undefined);
   const [step, setStep] = useState<Step>('what');
   const [source, setSource] = useState<Source>({ kind: 'local', folder: '', exclude: [] });
+  /** What to leave out in addition to whole folders in `source`. */
+  const [more, setMore] = useState('');
+  const exclude = [...new Set([...source.exclude, ...lines(more)])];
   const [name, setName] = useState('');
   const [destination, setDestination] = useState('');
   const [time, setTime] = useState(config.schedule.time.slice(0, 5));
@@ -60,7 +64,7 @@ export function Setup() {
         name: title,
         destination: destination.trim(),
         encrypt,
-        source: { ...source, folder: source.folder.trim() },
+        source: { ...source, folder: source.folder.trim(), exclude },
       };
       const { retention, app, schedule } = config;
       await api.saveGeneral({ retention, app, schedule: { ...schedule, time: `${time}:00` } });
@@ -176,6 +180,7 @@ export function Setup() {
               </Field>
             )}
             <Folders key={source.folder} source={source} onChange={setSource} />
+            <ExcludeField value={more} onChange={setMore} />
             <FolderField
               label="Save backups in"
               value={destination}
@@ -256,13 +261,8 @@ export function Setup() {
               <strong>{destination}</strong>
               {encrypt ? ', encrypted.' : ', without encryption.'}
             </p>
-            {source.exclude.length > 0 && (
-              <p className="path">Left out: {source.exclude.join(', ')}</p>
-            )}
-            <p>
-              It keeps {config.retention.daily} daily, {config.retention.weekly} weekly and{' '}
-              {config.retention.monthly} monthly backups. You can change all of this later.
-            </p>
+            {exclude.length > 0 && <p className="path">Left out: {exclude.join(', ')}</p>}
+            <p>It keeps {keeps(config.retention)}. You can change all of this later.</p>
           </div>
           <Check
             label="Start with Windows, in the tray"

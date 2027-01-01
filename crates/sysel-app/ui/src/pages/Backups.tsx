@@ -2,8 +2,9 @@ import { useState } from 'react';
 
 import { type Job, type Sizes, api } from '../api.ts';
 import { Button, NotEncrypted, Page, Problem, SizeTable } from '../components.tsx';
-import { origin } from '../format.ts';
+import { keeps, origin, rhythm } from '../format.ts';
 import { useAction, useApp } from '../hooks.ts';
+import { Rules } from '../parts/Rules.tsx';
 
 /** What is backed up, from where, to where and how. */
 export function Backups() {
@@ -31,8 +32,14 @@ function JobPanel({ job }: { job: Job }) {
   const { settings, reload } = useApp();
   const [sizes, setSizes] = useState<Sizes>();
   const [removing, setRemoving] = useState(false);
+  const [changing, setChanging] = useState(false);
   const { busy, error, run } = useAction();
 
+  const change = (part: Partial<Job>) =>
+    run(async () => {
+      await api.saveJob({ ...job, ...part }, false);
+      await reload();
+    });
   const remove = () =>
     run(async () => {
       await api.removeJob(job.id);
@@ -66,6 +73,27 @@ function JobPanel({ job }: { job: Job }) {
             </Button>
             <Button onClick={() => setRemoving(false)}>Keep it</Button>
           </div>
+        </div>
+      )}
+      <div className="row">
+        <div className="grow">
+          <p>
+            <span className="muted">Runs</span> {rhythm(job.schedule ?? settings.config.schedule)}
+          </p>
+          <p>
+            <span className="muted">Keeps</span> {keeps(job.retention ?? settings.config.retention)}
+          </p>
+        </div>
+        <Button aria-expanded={changing} onClick={() => setChanging(!changing)}>
+          {changing ? 'Done' : 'Change'}
+        </Button>
+      </div>
+      {changing && (
+        <div className="quiet stack wide">
+          <Rules job={job} onChange={change} />
+          <p className="muted">
+            Changes are saved at once. Copies that are no longer kept go after the next backup.
+          </p>
         </div>
       )}
       {job.source.exclude.length > 0 && (

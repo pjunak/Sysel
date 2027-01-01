@@ -5,19 +5,19 @@ import {
   Button,
   Check,
   EncryptCheck,
+  ExcludeField,
   Field,
   FolderField,
   Notes,
   Page,
   Problem,
-  RetentionFields,
-  ScheduleFields,
   TaskProgress,
 } from '../components.tsx';
 import { count, lines, newId, passwordProblem } from '../format.ts';
 import { useAction, useApp } from '../hooks.ts';
 import { Connect } from '../parts/Connect.tsx';
 import { NO_PASSWORD, NewPasswordFields, PasswordAdvice } from '../parts/Password.tsx';
+import { Rules } from '../parts/Rules.tsx';
 
 const NEW: Job = {
   id: '',
@@ -105,14 +105,7 @@ export function Edit({ id }: { id: string | undefined }) {
         <fieldset>
           <legend>From</legend>
           <SourceFields source={job.source} onChange={(source) => change({ source })} />
-          <Field label="Leave out, one per line" hint="Paths inside the folder.">
-            <textarea
-              value={exclude}
-              placeholder={'cache/images\nold'}
-              spellCheck={false}
-              onChange={(event) => setExclude(event.target.value)}
-            />
-          </Field>
+          <ExcludeField value={exclude} onChange={setExclude} />
         </fieldset>
         <fieldset>
           <legend>To</legend>
@@ -123,7 +116,10 @@ export function Edit({ id }: { id: string | undefined }) {
             onChange={(destination) => change({ destination })}
           />
         </fieldset>
-        <Rules job={job} onChange={change} />
+        <fieldset>
+          <legend>When and how many to keep</legend>
+          <Rules job={job} onChange={change} />
+        </fieldset>
         <Problem text={error} />
         <div className="row">
           <Button primary type="submit" disabled={busy}>
@@ -209,35 +205,6 @@ function SourceFields(props: { source: Source; onChange: (source: Source) => voi
         </>
       )}
     </>
-  );
-}
-
-/** When to run and how many to keep, if not the same as in the settings. */
-function Rules(props: { job: Job; onChange: (part: Partial<Job>) => void }) {
-  const { config } = useApp().settings;
-  const { job, onChange } = props;
-  return (
-    <fieldset>
-      <legend>When and how many to keep</legend>
-      <Check
-        label="Run at its own time"
-        hint={job.schedule ? undefined : 'Otherwise at the time from Settings.'}
-        checked={job.schedule !== undefined}
-        onChange={(own) => onChange({ schedule: own ? config.schedule : undefined })}
-      />
-      {job.schedule && (
-        <ScheduleFields value={job.schedule} onChange={(schedule) => onChange({ schedule })} />
-      )}
-      <Check
-        label="Keep its own number of backups"
-        hint={job.retention ? undefined : 'Otherwise the numbers from Settings.'}
-        checked={job.retention !== undefined}
-        onChange={(own) => onChange({ retention: own ? config.retention : undefined })}
-      />
-      {job.retention && (
-        <RetentionFields value={job.retention} onChange={(retention) => onChange({ retention })} />
-      )}
-    </fieldset>
   );
 }
 
