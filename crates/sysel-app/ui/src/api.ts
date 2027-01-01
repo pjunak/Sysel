@@ -143,11 +143,20 @@ export interface Sizes {
   folders: { name: string; bytes: number; files: number }[];
 }
 
+/** An archive that is still there. */
+export interface Copy {
+  created: string;
+  size: number;
+  pinned: boolean;
+  encrypted: boolean;
+}
+
 export interface Usage {
   job: string;
-  archives: number;
-  bytes: number;
-  free: number | null;
+  /** Newest first. */
+  copies: Copy[];
+  /** Missing if the disk is not connected. */
+  disk: { free: number; total: number } | null;
 }
 
 export interface ArchiveState {

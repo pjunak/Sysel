@@ -1,8 +1,9 @@
-import { type Job, type RunRecord, type Usage, api } from '../api.ts';
+import { type Copy, type Job, type RunRecord, api } from '../api.ts';
 import { Bar, Button, Page, Problem, Section } from '../components.tsx';
-import { count, dayAndTime, lastDays, origin, size } from '../format.ts';
+import { count, dayAndTime, disks, lastDays, origin, size } from '../format.ts';
 import { useAction, useApp, useLoad } from '../hooks.ts';
 import { OtherArchive } from '../parts/Archive.tsx';
+import { Copies, DiskSpace, HowItWorks } from '../parts/Charts.tsx';
 import { UpdateHint } from '../parts/Updates.tsx';
 
 export function Overview() {
@@ -21,6 +22,7 @@ function NoBackups() {
       }
     >
       <UpdateHint />
+      <HowItWorks />
       <div>
         <Button primary onClick={() => (location.hash = 'setup')}>
           Set up the first backup
@@ -79,6 +81,7 @@ function Backups() {
               key={job.id}
               job={job}
               last={history.value?.find((record) => record.job === job.id)}
+              copies={usage.value?.find((usage) => usage.job === job.id)?.copies}
               busy={status.working !== null}
             />
           ))}
@@ -88,37 +91,49 @@ function Backups() {
         <Problem text={history.error} />
         <Days records={history.value ?? []} />
       </Section>
-      <div className="row apart">
-        <Space usage={usage.value ?? []} jobs={settings.config.jobs} />
-        <a href="#settings">Change what is kept</a>
-      </div>
+      <Section title="Disk space" actions={<a href="#settings">Change what is kept</a>}>
+        <Problem text={usage.error} />
+        <div className="panel list">
+          {disks(usage.value ?? [], settings.config.jobs).map((disk) => (
+            <DiskSpace key={disk.name} {...disk} />
+          ))}
+        </div>
+      </Section>
     </Page>
   );
 }
 
-function JobRow(props: { job: Job; last: RunRecord | undefined; busy: boolean }) {
+function JobRow(props: {
+  job: Job;
+  last: RunRecord | undefined;
+  copies: Copy[] | undefined;
+  busy: boolean;
+}) {
   const { config } = useApp().settings;
-  const { job, last } = props;
+  const { job, last, copies } = props;
   return (
-    <div className="row">
-      <div className="grow">
-        <div className="strong">{job.name}</div>
-        <div className="muted path">
-          {origin(job, config)} to {job.destination}
+    <div className="stack">
+      <div className="row">
+        <div className="grow">
+          <div className="strong">{job.name}</div>
+          <div className="muted path">
+            {origin(job, config)} to {job.destination}
+          </div>
         </div>
+        <div>
+          {last && dayAndTime(new Date(last.finished))}
+          {last?.result === 'done' && `, ${size(last.size)}`}
+        </div>
+        <Outcome last={last} />
+        <Button
+          disabled={props.busy}
+          aria-label={`Back up ${job.name} now`}
+          onClick={() => void api.runNow(job.id)}
+        >
+          Back up
+        </Button>
       </div>
-      <div>
-        {last && dayAndTime(new Date(last.finished))}
-        {last?.result === 'done' && `, ${size(last.size)}`}
-      </div>
-      <Outcome last={last} />
-      <Button
-        disabled={props.busy}
-        aria-label={`Back up ${job.name} now`}
-        onClick={() => void api.runNow(job.id)}
-      >
-        Back up
-      </Button>
+      {copies && <Copies copies={copies} />}
     </div>
   );
 }
@@ -155,26 +170,5 @@ function Days({ records }: { records: RunRecord[] }) {
         Filled: backed up. Outlined: nothing ran. Exclamation mark: a backup failed.
       </p>
     </>
-  );
-}
-
-/** Used and free space for each disk that holds backups. */
-function Space({ usage, jobs }: { usage: Usage[]; jobs: Job[] }) {
-  const disks = new Map<string, { bytes: number; free: number | null }>();
-  for (const { job, bytes, free } of usage) {
-    const folder = jobs.find((other) => other.id === job)?.destination ?? '';
-    const name = /^[a-z]:/i.exec(folder)?.[0].toUpperCase() ?? folder;
-    disks.set(name, { bytes: (disks.get(name)?.bytes ?? 0) + bytes, free });
-  }
-  return (
-    <div>
-      {[...disks].map(([name, { bytes, free }]) => (
-        <p key={name}>
-          {free === null
-            ? `${name} is not connected`
-            : `Backups use ${size(bytes)} on ${name}, with ${size(free)} free`}
-        </p>
-      ))}
-    </div>
   );
 }

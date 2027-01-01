@@ -1,6 +1,6 @@
 // Turns data into words. Nothing here touches the screen, so it can be tested.
 
-import type { Config, Job, RunRecord, Step } from './api.ts';
+import type { Config, Copy, Job, RunRecord, Step, Usage } from './api.ts';
 
 /** A size for people, such as `1.4 GB`. The app counts the same way. */
 export function size(bytes: number): string {
@@ -117,6 +117,32 @@ export function lastDays(records: RunRecord[], days: number, now = new Date()): 
     const words = { failed: 'a backup failed', saved: 'backed up', nothing: 'no backup' }[state];
     return { date, state, label: `${day(date, now)}: ${words}` };
   });
+}
+
+export interface DiskUse {
+  name: string;
+  /** What the backups of Sysel take. */
+  backups: number;
+  /** Nothing if the disk is not connected. */
+  disk: Usage['disk'];
+}
+
+/** Used and free space on each disk that holds backups. */
+export function disks(usage: Usage[], jobs: Job[]): DiskUse[] {
+  const disks = new Map<string, DiskUse>();
+  for (const { job, copies, disk } of usage) {
+    const folder = jobs.find((other) => other.id === job)?.destination;
+    if (folder === undefined) continue;
+    const name = /^[a-z]:/i.exec(folder)?.[0].toUpperCase() ?? folder;
+    const backups = (disks.get(name)?.backups ?? 0) + total(copies);
+    disks.set(name, { name, backups, disk });
+  }
+  return [...disks.values()];
+}
+
+/** The space that copies take together. */
+export function total(copies: Copy[]): number {
+  return copies.reduce((sum, copy) => sum + copy.size, 0);
 }
 
 /** A permanent id for a new backup, made from its name. */

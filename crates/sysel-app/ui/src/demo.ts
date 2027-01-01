@@ -3,7 +3,7 @@
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
 
-import type { Job, RunRecord, Settings, Status } from './api.ts';
+import type { Copy, Job, RunRecord, Settings, Status } from './api.ts';
 
 const settings: Settings = {
   hasPassword: true,
@@ -107,6 +107,22 @@ function history(): RunRecord[] {
   return records;
 }
 
+/** What is left of a year of backups that grew slowly. */
+function copies(size: number, encrypted: boolean): Copy[] {
+  const ages = [1, 2, 3, 4, 5, 7, 8, 12, 19, 26, 40, 71, 101, 132, 162, 193, 224, 254, 285];
+  return ages.map((days, index) => {
+    const created = new Date();
+    created.setDate(created.getDate() - days);
+    created.setHours(20, 0, 0, 0);
+    return {
+      created: created.toISOString(),
+      size: Math.round(size * (1 - index * 0.03)),
+      pinned: index === 11,
+      encrypted,
+    };
+  });
+}
+
 function show(change: Partial<Status>) {
   status = { ...status, ...change };
   void emit('status', status);
@@ -120,8 +136,16 @@ const answers: Record<string, (args: any) => unknown> = {
   status: () => status,
   history,
   usage: () => [
-    { job: 'server-apps', archives: 21, bytes: 38_000_000_000, free: 4_000_000_000_000 },
-    { job: 'documents', archives: 21, bytes: 1_900_000_000, free: 550_000_000_000 },
+    {
+      job: 'server-apps',
+      copies: copies(3_100_000_000, true),
+      disk: { free: 4_000_000_000_000, total: 5_000_000_000_000 },
+    },
+    {
+      job: 'documents',
+      copies: copies(91_000_000, false),
+      disk: { free: 110_000_000_000, total: 1_000_000_000_000 },
+    },
   ],
   run_now: () =>
     show({

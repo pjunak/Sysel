@@ -460,6 +460,92 @@ legend {
   color: var(--bad);
 }
 
+/* Every bar has a wide area around it that reacts to the mouse. */
+.copies {
+  display: flex;
+  align-items: stretch;
+  height: 64px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.copy {
+  flex: 0 1 18px;
+  display: flex;
+  align-items: flex-end;
+  padding-right: 2px;
+}
+
+.copy > div {
+  width: 100%;
+  border-radius: 4px 4px 0 0;
+  background: var(--primary);
+}
+
+.copies:hover .copy:not(:hover) > div {
+  opacity: 0.45;
+}
+
+.disk {
+  display: flex;
+  gap: 2px;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--line);
+}
+
+/* However little it is, it can be seen. */
+.disk > .backups {
+  min-width: 4px;
+}
+
+.disk > .backups,
+.key.backups::before {
+  background: var(--primary);
+}
+
+.disk > .other,
+.key.other::before {
+  background: var(--edge);
+}
+
+.key::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 2px;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.steps > li {
+  counter-increment: step;
+}
+
+.steps > li::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-bottom: 10px;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 700;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;

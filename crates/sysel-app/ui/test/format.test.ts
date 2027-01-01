@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import type { Config, Job, RunRecord } from '../src/api.ts';
 import {
   day,
+  disks,
   duration,
   lastDays,
   lines,
@@ -99,4 +100,27 @@ test('the space needed is known once every backup has been made', () => {
   const [a, b] = [run('a', now, 'done'), run('b', now, 'done')];
   assert.equal(spaceNeeded(config, [a]), undefined);
   assert.equal(spaceNeeded(config, [run('b', now, 'failed'), a, b]), 23 + 1);
+});
+
+test('backups on the same disk are added up', () => {
+  const job = (id: string, destination: string): Job => ({
+    id,
+    name: id,
+    destination,
+    encrypt: true,
+    source: { kind: 'local', folder: 'C:\\a', exclude: [] },
+  });
+  const copy = { created: '', size: 5, pinned: false, encrypted: true };
+  const disk = { free: 1, total: 100 };
+  const usage = [
+    { job: 'a', copies: [copy, copy], disk },
+    { job: 'b', copies: [copy], disk },
+    { job: 'c', copies: [], disk: null },
+    { job: 'removed meanwhile', copies: [copy], disk },
+  ];
+  const jobs = [job('a', 'e:\\a'), job('b', 'E:\\b'), job('c', 'F:\\c')];
+  assert.deepEqual(disks(usage, jobs), [
+    { name: 'E:', backups: 15, disk },
+    { name: 'F:', backups: 0, disk: null },
+  ]);
 });

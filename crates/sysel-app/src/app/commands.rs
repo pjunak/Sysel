@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use jiff::Timestamp;
 use serde::Serialize;
 use sysel_core::archive::{self, Restored};
 use sysel_core::config::{App, Id, Job, Server, Source};
@@ -454,14 +455,29 @@ pub async fn history(backend: State<'_, Backend>) -> Answer<Vec<Record>> {
     .await
 }
 
-/// Space that the archives of one backup take up.
+/// The archives of one backup and the disk that they are on.
 #[derive(Serialize)]
 pub struct Usage {
     job: Id,
-    archives: usize,
-    bytes: u64,
-    /// Free space on that disk. Missing if the disk is.
-    free: Option<u64>,
+    /// Newest first.
+    copies: Vec<Kept>,
+    /// Missing if the disk is.
+    disk: Option<Disk>,
+}
+
+/// An archive that is still there.
+#[derive(Serialize)]
+pub struct Kept {
+    created: Timestamp,
+    size: u64,
+    pinned: bool,
+    encrypted: bool,
+}
+
+#[derive(Serialize)]
+pub struct Disk {
+    free: u64,
+    total: u64,
 }
 
 #[tauri::command]
@@ -471,12 +487,19 @@ pub async fn usage(backend: State<'_, Backend>) -> Answer<Vec<Usage>> {
         let config = files.load_config()?;
         let usage = config.jobs.into_iter().map(|job| {
             let found = archive::list(&job.destination, &job.id).map(|found| found.backups);
-            let backups = found.unwrap_or_default();
+            let copies = found.unwrap_or_default().into_iter().map(|backup| Kept {
+                created: backup.created,
+                size: backup.manifest.size,
+                pinned: backup.manifest.pinned,
+                encrypted: backup.encrypted,
+            });
             Usage {
                 job: job.id,
-                archives: backups.len(),
-                bytes: backups.iter().map(|backup| backup.manifest.size).sum(),
-                free: disk::space(&job.destination).ok().map(|space| space.free),
+                copies: copies.collect(),
+                disk: disk::space(&job.destination).ok().map(|space| Disk {
+                    free: space.free,
+                    total: space.total,
+                }),
             }
         });
         Ok(usage.collect())
