@@ -98,6 +98,11 @@ interface AppState {
   status: Status;
   /** Loads the settings again after a change. */
   reload: () => Promise<void>;
+  /**
+   * Asks for the settings password if it is needed. Returns whether the settings
+   * can be changed. Pages for setting up need not ask, as they are hidden till then.
+   */
+  unlock: () => Promise<boolean>;
 }
 
 export const AppContext = createContext<AppState | undefined>(undefined);

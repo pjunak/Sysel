@@ -3,8 +3,9 @@
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Wry, include_image};
+use tauri::{AppHandle, Manager, Wry, include_image};
 
+use super::lock::Lock;
 use super::status::{Mood, Status};
 use super::worker::Worker;
 use super::{system, window};
@@ -50,12 +51,22 @@ impl Tray {
             })
             .on_menu_event(move |app, event| {
                 let status = worker.status();
+                // The window asks for the password.
+                let locked = || app.state::<Lock>().check().is_err();
                 let result = match event.id().as_ref() {
                     "run" if status.working.is_some() => {
                         worker.stop();
                         Ok(())
                     }
                     "run" => worker.run_all(),
+                    "skip" if locked() => {
+                        window::open(app, "overview");
+                        Ok(())
+                    }
+                    "pause" if locked() => {
+                        window::open(app, "settings");
+                        Ok(())
+                    }
                     "skip" => worker.skip_today(!status.skipping),
                     "pause" => {
                         worker.pause(!status.paused);

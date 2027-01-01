@@ -6,6 +6,7 @@ import {
   type ReactNode,
   useEffect,
   useId,
+  useRef,
   useState,
 } from 'react';
 
@@ -369,6 +370,42 @@ export function TaskProgress({ step }: { step: Step }) {
       </div>
       <Bar percent={percent} />
     </div>
+  );
+}
+
+/** Asks for something in a window of its own. It stays open while it is busy. */
+export function FormDialog(props: {
+  title: string;
+  busy: boolean;
+  error: string | undefined;
+  onStart: () => void;
+  onClose: () => void;
+  children: (close: () => void) => ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => dialog.current?.showModal(), []);
+  return (
+    <dialog
+      ref={dialog}
+      aria-label={props.title}
+      onClose={props.onClose}
+      // Escape would hide a task that goes on. The browser lets a page refuse the
+      // `cancel` event only once, so the key has to be stopped as well.
+      onKeyDown={(event) => props.busy && event.key === 'Escape' && event.preventDefault()}
+      onCancel={(event) => props.busy && event.preventDefault()}
+    >
+      <form
+        className="stack wide"
+        onSubmit={(event) => {
+          event.preventDefault();
+          props.onStart();
+        }}
+      >
+        <h2 className="path">{props.title}</h2>
+        {props.children(() => dialog.current?.close())}
+        <Problem text={props.error} />
+      </form>
+    </dialog>
   );
 }
 

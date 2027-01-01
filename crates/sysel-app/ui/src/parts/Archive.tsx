@@ -1,17 +1,18 @@
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { type Restored, type Step, api } from '../api.ts';
 import {
   Button,
   Field,
   FolderField,
+  FormDialog,
   LinkButton,
   Notes,
   Problem,
   TaskProgress,
 } from '../components.tsx';
 import { count } from '../format.ts';
-import { useAction, useLoad } from '../hooks.ts';
+import { useAction, useApp, useLoad } from '../hooks.ts';
 
 /** Opens a backup that is not in the history, such as one from a computer that broke. */
 export function OtherArchive() {
@@ -38,6 +39,7 @@ export function OtherArchive() {
 
 /** What can be done with a finished backup. */
 export function Archive({ path, name }: { path: string; name: string }) {
+  const { unlock } = useApp();
   const { value: state, error, reload } = useLoad(() => api.archiveState(path), path);
   const [task, setTask] = useState<'restore' | 'verify'>();
   const action = useAction();
@@ -65,6 +67,7 @@ export function Archive({ path, name }: { path: string; name: string }) {
           disabled={action.busy}
           onClick={() =>
             action.run(async () => {
+              if (!(await unlock())) return;
               await api.setPinned(path, !state.pinned);
               await reload();
             })
@@ -89,42 +92,6 @@ interface TaskProps {
   name: string;
   encrypted: boolean;
   onClose: () => void;
-}
-
-/** Asks what a task needs and stays open until it is done. */
-function TaskDialog(props: {
-  title: string;
-  busy: boolean;
-  error: string | undefined;
-  onStart: () => void;
-  onClose: () => void;
-  children: (close: () => void) => ReactNode;
-}) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => dialog.current?.showModal(), []);
-  return (
-    <dialog
-      ref={dialog}
-      aria-label={props.title}
-      onClose={props.onClose}
-      // Escape would hide a task that goes on. The browser lets a page refuse the
-      // `cancel` event only once, so the key has to be stopped as well.
-      onKeyDown={(event) => props.busy && event.key === 'Escape' && event.preventDefault()}
-      onCancel={(event) => props.busy && event.preventDefault()}
-    >
-      <form
-        className="stack wide"
-        onSubmit={(event) => {
-          event.preventDefault();
-          props.onStart();
-        }}
-      >
-        <h2 className="path">{props.title}</h2>
-        {props.children(() => dialog.current?.close())}
-        <Problem text={props.error} />
-      </form>
-    </dialog>
-  );
 }
 
 function PasswordField(props: {
@@ -159,7 +126,7 @@ function Restore({ path, name, encrypted, onClose }: TaskProps) {
       setPassword('');
     });
   return (
-    <TaskDialog
+    <FormDialog
       title={`Get files back from ${name}`}
       busy={busy}
       error={error}
@@ -214,7 +181,7 @@ function Restore({ path, name, encrypted, onClose }: TaskProps) {
           </>
         )
       }
-    </TaskDialog>
+    </FormDialog>
   );
 }
 
@@ -231,7 +198,7 @@ function Verify({ path, name, encrypted, onClose }: TaskProps) {
       setPassword('');
     });
   return (
-    <TaskDialog
+    <FormDialog
       title={`Check ${name}`}
       busy={busy}
       error={error}
@@ -273,6 +240,6 @@ function Verify({ path, name, encrypted, onClose }: TaskProps) {
           </>
         )
       }
-    </TaskDialog>
+    </FormDialog>
   );
 }

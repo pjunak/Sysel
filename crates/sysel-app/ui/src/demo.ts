@@ -8,6 +8,9 @@ import type { Copy, Job, RunRecord, Settings, Status } from './api.ts';
 const settings: Settings = {
   hasPassword: true,
   minPassword: 15,
+  hasSettingsPassword: false,
+  minSettingsPassword: 8,
+  locked: false,
   startsWithWindows: true,
   sshKeyFile: 'C:\\Users\\me\\AppData\\Roaming\\Sysel\\ssh_key',
   config: {
@@ -61,6 +64,7 @@ const asleep: Status = {
 };
 let status = asleep;
 let trusted = false;
+let settingsPassword: string | undefined;
 
 function history(): RunRecord[] {
   const records: RunRecord[] = [];
@@ -200,6 +204,18 @@ const answers: Record<string, (args: any) => unknown> = {
     settings.config.public_key = 'age1pq1demo';
     settings.hasPassword = true;
   },
+  unlock_settings: async ({ password }) => {
+    await pause(600);
+    if (password !== settingsPassword) throw 'Settings password: wrong password.';
+    settings.locked = false;
+  },
+  lock_settings: () => {
+    settings.locked = settings.hasSettingsPassword;
+  },
+  set_settings_password: ({ password }) => {
+    settingsPassword = password;
+    settings.hasSettingsPassword = password !== undefined;
+  },
   import_settings: () => false,
   updates: () => ({ version: '0.1.0', possible: true, found: '0.2.0' }),
   look_for_update: () => ({ version: '0.1.0', possible: true, found: '0.2.0' }),
@@ -242,11 +258,15 @@ const answers: Record<string, (args: any) => unknown> = {
   },
 };
 
-/** Add `?new` to the address to see the first start. */
+/** Add `?new` to the address to see the first start, or `?locked` for "password". */
 export function startDemo() {
   if (location.search === '?new') {
     Object.assign(settings.config, { jobs: [], servers: [], public_key: undefined });
     settings.hasPassword = false;
+  }
+  if (location.search === '?locked') {
+    Object.assign(settings, { hasSettingsPassword: true, locked: true });
+    settingsPassword = 'password';
   }
   mockIPC(
     async (command, args) => {

@@ -10,7 +10,9 @@ use jiff::Timestamp;
 use serde::Serialize;
 use sysel_core::archive::{self, Restored};
 use sysel_core::config::{App, Id, Job, Server, Source};
-use sysel_core::crypto::{MIN_PASSWORD_CHARS, RecoveryKey};
+use sysel_core::crypto::{
+    MIN_PASSWORD_CHARS, MIN_SETTINGS_PASSWORD_CHARS, RecoveryKey, SettingsLock,
+};
 use sysel_core::history::{History, Record};
 use sysel_core::secrecy::{ExposeSecret, SecretString};
 use sysel_core::source::{self, HostKey, Sizes, default_ssh};
@@ -21,6 +23,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
+use super::lock::Lock;
 use super::status::{Status, Step, sentence};
 use super::system;
 use super::updates::{self, Updates};
@@ -31,6 +34,7 @@ use super::worker::{Files, Worker};
 pub struct Backend {
     files: Files,
     worker: Worker,
+    lock: Lock,
     /// Held while the settings are changed, so that no change gets lost.
     editing: Arc<Mutex<()>>,
     /// Stops the restore or trial that the user is waiting for.
@@ -42,24 +46,33 @@ pub struct Backend {
 type Answer<T> = std::result::Result<T, String>;
 
 impl Backend {
-    pub fn new(files: Files, worker: Worker) -> Self {
+    pub fn new(files: Files, worker: Worker, lock: Lock) -> Self {
         Self {
             files,
             worker,
+            lock,
             editing: Arc::default(),
             task: Arc::default(),
             stranger: Arc::default(),
         }
     }
 
-    /// Changes the settings. They are checked before they are saved.
+    /// Changes the settings, if the user may. They are checked before they are saved.
     fn edit(&self, change: impl FnOnce(&mut Config) -> Result<()>) -> Result<()> {
         let _guard = self.editing.lock().unwrap_or_else(PoisonError::into_inner);
         let mut config = self.files.load_config()?;
+        self.lock.check_for(&config)?;
         change(&mut config)?;
         config.save(&self.files.config())?;
         self.worker.refresh();
         Ok(())
+    }
+
+    /// Fails if the settings are locked. For everything that changes what Sysel
+    /// does without going through [`edit`](Self::edit), and for what would let
+    /// someone reach a server with the user's key.
+    fn check_lock(&self) -> Answer<()> {
+        self.lock.check().map_err(|error| explain(&error))
     }
 
     /// A token for a new task. The one before it is stopped.
@@ -91,6 +104,10 @@ pub struct Settings {
     has_password: bool,
     /// Fewest characters that a password can have.
     min_password: usize,
+    has_settings_password: bool,
+    min_settings_password: usize,
+    /// Whether that password has to be entered before anything can be changed.
+    locked: bool,
     starts_with_windows: bool,
     /// Where Sysel's own SSH key is, or will be once it is made.
     ssh_key_file: PathBuf,
@@ -103,6 +120,9 @@ pub fn settings(backend: State<'_, Backend>) -> Answer<Settings> {
         // The window has no use for the key itself.
         has_password: config.locked_key.take().is_some(),
         min_password: MIN_PASSWORD_CHARS,
+        locked: backend.lock.is_closed(&config),
+        has_settings_password: config.settings_lock.take().is_some(),
+        min_settings_password: MIN_SETTINGS_PASSWORD_CHARS,
         config,
         starts_with_windows: system::starts_with_windows(),
         ssh_key_file: backend.files.ssh_key(),
@@ -131,12 +151,15 @@ pub fn stop(backend: State<'_, Backend>) {
 }
 
 #[tauri::command]
-pub fn pause(backend: State<'_, Backend>, paused: bool) {
+pub fn pause(backend: State<'_, Backend>, paused: bool) -> Answer<()> {
+    backend.check_lock()?;
     backend.worker.pause(paused);
+    Ok(())
 }
 
 #[tauri::command]
 pub fn skip_today(backend: State<'_, Backend>, skip: bool) -> Answer<()> {
+    backend.check_lock()?;
     backend.worker.skip_today(skip).map_err(|e| explain(&e))
 }
 
@@ -158,7 +181,8 @@ pub fn save_general(
 }
 
 #[tauri::command]
-pub fn start_with_windows(start: bool) -> Answer<()> {
+pub fn start_with_windows(backend: State<'_, Backend>, start: bool) -> Answer<()> {
+    backend.check_lock()?;
     let program = std::env::current_exe().map_err(|e| sentence(&e.to_string()))?;
     system::start_with_windows(start, &program).map_err(|e| sentence(&e.to_string()))
 }
@@ -211,6 +235,7 @@ pub enum Connection {
 
 #[tauri::command]
 pub async fn connect(backend: State<'_, Backend>, server: Server) -> Answer<Connection> {
+    backend.check_lock()?;
     let stranger = Arc::clone(&backend.stranger);
     slowly(move || {
         let (ssh, cancel) = (default_ssh(), CancelToken::new());
@@ -237,6 +262,7 @@ pub async fn connect(backend: State<'_, Backend>, server: Server) -> Answer<Conn
 /// Remembers the server whose fingerprint the user has just confirmed.
 #[tauri::command]
 pub fn trust(backend: State<'_, Backend>, fingerprint: String) -> Answer<()> {
+    backend.check_lock()?;
     let key = backend
         .stranger
         .lock()
@@ -262,6 +288,7 @@ pub struct SshKey {
 /// Creates the SSH key, or returns the one from before.
 #[tauri::command]
 pub async fn ssh_key(backend: State<'_, Backend>) -> Answer<SshKey> {
+    backend.check_lock()?;
     let file = backend.files.ssh_key();
     slowly(move || {
         let public = source::create_key(&file, &default_ssh())?;
@@ -325,6 +352,32 @@ pub async fn change_password(backend: State<'_, Backend>, old: String, new: Stri
             config.locked_key = Some(unlock(config, &old)?.lock(&new)?);
             Ok(())
         })
+    })
+    .await
+}
+
+/// Lets the user change things until the window is closed.
+#[tauri::command]
+pub async fn unlock_settings(backend: State<'_, Backend>, password: String) -> Answer<()> {
+    let (lock, password) = (backend.lock.clone(), SecretString::from(password));
+    slowly(move || lock.open(&password)).await
+}
+
+#[tauri::command]
+pub fn lock_settings(backend: State<'_, Backend>) {
+    backend.lock.close();
+}
+
+/// Sets or replaces the password that protects the settings, or removes it.
+#[tauri::command]
+pub async fn set_settings_password(
+    backend: State<'_, Backend>,
+    password: Option<String>,
+) -> Answer<()> {
+    let (backend, password) = (backend.inner().clone(), password.map(SecretString::from));
+    slowly(move || {
+        let new = password.as_ref().map(SettingsLock::new).transpose()?;
+        backend.edit(|config| backend.lock.replace(config, new))
     })
     .await
 }
@@ -404,6 +457,7 @@ pub fn remove_job(backend: State<'_, Backend>, id: Id) -> Answer<()> {
 
 #[tauri::command]
 pub async fn measure(backend: State<'_, Backend>, source: Source) -> Answer<Sizes> {
+    backend.check_lock()?;
     let files = backend.files.clone();
     slowly(move || {
         let config = files.load_config()?;
@@ -419,6 +473,7 @@ pub async fn rehearse(
     job: Job,
     on_step: Channel<Step>,
 ) -> Answer<Report> {
+    backend.check_lock()?;
     let (files, cancel) = (backend.files.clone(), backend.begin_task());
     let task = backend.worker.begin_task();
     slowly(move || {
@@ -540,7 +595,8 @@ pub async fn archive_state(archive: PathBuf) -> Answer<ArchiveState> {
 }
 
 #[tauri::command]
-pub async fn set_pinned(archive: PathBuf, pinned: bool) -> Answer<()> {
+pub async fn set_pinned(backend: State<'_, Backend>, archive: PathBuf, pinned: bool) -> Answer<()> {
+    backend.check_lock()?;
     slowly(move || archive::set_pinned(&archive, pinned)).await
 }
 

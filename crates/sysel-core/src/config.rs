@@ -11,7 +11,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::crypto::{LockedKey, PublicKey};
+use crate::crypto::{LockedKey, PublicKey, SettingsLock};
 use crate::files::{comparable, replace_file};
 use crate::retention::Retention;
 use crate::schedule::Schedule;
@@ -34,6 +34,10 @@ pub struct Config {
     /// them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked_key: Option<LockedKey>,
+    /// Asks for a password before the window changes anything. Backups and the
+    /// command line do without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_lock: Option<SettingsLock>,
     /// When jobs run, unless they have their own schedule.
     #[serde(default)]
     pub schedule: Schedule,
@@ -57,6 +61,7 @@ impl Default for Config {
             version: CONFIG_VERSION,
             public_key: None,
             locked_key: None,
+            settings_lock: None,
             schedule: Schedule::default(),
             retention: Retention::default(),
             app: App::default(),
@@ -510,7 +515,8 @@ mod tests {
     fn saving_and_loading_changes_nothing() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("new/config.toml");
-        let config = Config::from_toml(&sample()).unwrap();
+        let mut config = Config::from_toml(&sample()).unwrap();
+        config.settings_lock = Some(SettingsLock::new(&"a password".to_owned().into()).unwrap());
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), config);
     }

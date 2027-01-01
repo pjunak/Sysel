@@ -14,19 +14,21 @@ export const NO_PASSWORD: NewPassword = { password: '', repeated: '' };
 
 /** A new password, typed twice. */
 export function NewPasswordFields(props: {
+  /** Fewest characters, if not those for the password of the backups. */
+  shortest?: number;
   value: NewPassword;
   onChange: (value: NewPassword) => void;
 }) {
   const { minPassword } = useApp().settings;
-  const { value, onChange } = props;
+  const { value, onChange, shortest = minPassword } = props;
   const [visible, setVisible] = useState(false);
   const type = visible ? 'text' : 'password';
-  const problem = passwordProblem(value.password, value.repeated, minPassword);
+  const problem = passwordProblem(value.password, value.repeated, shortest);
   return (
     <>
       <Field
         label="Password"
-        hint={`At least ${minPassword} characters. Four random words are good and easy to type.`}
+        hint={`At least ${shortest} characters. Four random words are good and easy to type.`}
       >
         <input
           type={type}

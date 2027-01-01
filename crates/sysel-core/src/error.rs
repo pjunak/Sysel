@@ -82,6 +82,10 @@ pub enum Error {
     #[error("recovery key: {0}")]
     Key(String),
 
+    /// The password that protects the settings is missing, wrong or too short.
+    #[error("settings password: {0}")]
+    SettingsPassword(String),
+
     /// Files could not be taken out of an archive.
     #[error("cannot restore: {0}")]
     Restore(String),

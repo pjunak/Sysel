@@ -70,6 +70,22 @@ programs can read and shells remember.
 Encryption comes from the `age` crate, which its authors still call beta. The
 format itself is stable, and archives also open with the original `age` program.
 
+## The settings password
+
+This one is optional and has nothing to do with the backups. Once it is set, the
+window and the tray ask for it before they change anything: backups, servers,
+settings, pausing, skipping, or whether a copy is kept for good. Looking at the
+overview and the history, starting or stopping a backup and getting files back need
+no settings password. It is asked for again once the window has been closed.
+
+It keeps other people at the same computer from changing things by hand. **It does
+not stop someone who can edit the files of the Windows account**, use the command
+line or end the program.
+
+It has at least 8 characters. The settings hold no password but `settings_lock`: a
+key that opens nothing, locked with the password like the recovery key. If it is
+forgotten, delete `settings_lock` from the settings file.
+
 ## SSH
 
 Sysel never asks for an SSH password. It runs `ssh` with password prompts,
@@ -81,11 +97,11 @@ forwarding and trust on first use turned off.
   added to `~/.ssh/known_hosts`.
 - **A server whose identity has changed.** The app warns and offers no way to
   accept it. Remove the old line from `known_hosts` yourself if the change is real.
-- **The key to sign in.** Either one that the user already has, or one that Sysel
-  makes for itself, `ssh_key` next to the settings. It has no password, since
-  nobody is there to type it at night. Whoever can read the file can sign in, so
-  its line for the server starts with `restrict`, which turns off terminals and
-  forwarding. It does not limit which commands can run.
+- **The key to sign in.** Either one that Sysel makes for itself, which the app
+  recommends, or one that the user already has. Sysel's own is `ssh_key` next to the
+  settings. It has no password, since nobody is there to type it at night. Whoever
+  can read the file can sign in, so its line for the server starts with `restrict`,
+  which turns off terminals and forwarding. It does not limit which commands can run.
 
 The account it uses can do on the server whatever that account is allowed to do.
 A separate account that can only read the folder is better than an administrator.

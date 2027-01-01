@@ -34,22 +34,24 @@ function NoBackups() {
 }
 
 function Backups() {
-  const { settings, status } = useApp();
+  const { settings, status, unlock } = useApp();
   // What is shown here changes when a backup starts or ends.
   const history = useLoad(api.history, status.working);
   const usage = useLoad(api.usage, status.working);
   const { error, run } = useAction();
 
+  const pause = async (paused: boolean) => (await unlock()) && api.pause(paused);
+  const skip = async (skip: boolean) => (await unlock()) && api.skipToday(skip);
   const actions = status.working ? (
     <Button onClick={() => run(api.stop)}>Stop</Button>
   ) : (
     status.ready && (
       <>
         {status.paused ? (
-          <Button onClick={() => run(() => api.pause(false))}>Continue</Button>
+          <Button onClick={() => run(() => pause(false))}>Continue</Button>
         ) : (
           (status.canSkip || status.skipping) && (
-            <Button onClick={() => run(() => api.skipToday(!status.skipping))}>
+            <Button onClick={() => run(() => skip(!status.skipping))}>
               {status.skipping ? 'Do not skip today' : 'Skip today'}
             </Button>
           )

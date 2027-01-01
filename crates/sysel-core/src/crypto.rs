@@ -26,6 +26,11 @@ use crate::{Error, Result};
 /// allow. Length is what helps against that, not a mix of special characters.
 pub const MIN_PASSWORD_CHARS: usize = 15;
 
+/// Shortest password that can protect the settings, in characters.
+///
+/// It is typed often and keeps people away from a window, not from the backups.
+pub const MIN_SETTINGS_PASSWORD_CHARS: usize = 8;
+
 /// Work for each try of a password, as a power of two. About a second and 256 MB
 /// of memory, the same as the `age` program.
 const WORK_FACTOR: u8 = 18;
@@ -105,6 +110,10 @@ impl RecoveryKey {
                  example four random words"
             )));
         }
+        self.lock_with_any(password)
+    }
+
+    fn lock_with_any(&self, password: &SecretString) -> Result<LockedKey> {
         let failed = |e: io::Error| Error::Key(format!("it cannot be locked: {e}"));
         let mut recipient = age::scrypt::Recipient::new(password.clone());
         recipient.set_work_factor(WORK_FACTOR);
@@ -225,6 +234,43 @@ impl fmt::Debug for LockedKey {
     }
 }
 
+/// Recognises the password that protects the settings. Safe to store.
+///
+/// It is a key that opens nothing, locked with that password. So the password is
+/// kept as carefully as the one for the backups, with the same code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SettingsLock(LockedKey);
+
+impl SettingsLock {
+    /// Creates a lock that only `password` opens.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::SettingsPassword`] if the password is too short.
+    pub fn new(password: &SecretString) -> Result<Self> {
+        if password.expose_secret().chars().count() < MIN_SETTINGS_PASSWORD_CHARS {
+            return Err(Error::SettingsPassword(format!(
+                "it is too short. Use at least {MIN_SETTINGS_PASSWORD_CHARS} characters"
+            )));
+        }
+        RecoveryKey::generate().lock_with_any(password).map(Self)
+    }
+
+    /// Checks a password. This takes about a second.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::SettingsPassword`] if it is wrong.
+    pub fn check(&self, password: &SecretString) -> Result<()> {
+        match self.0.unlock(password) {
+            Ok(_) => Ok(()),
+            Err(Error::Key(reason)) => Err(Error::SettingsPassword(reason)),
+            Err(other) => Err(other),
+        }
+    }
+}
+
 /// The public key that new backups are encrypted for. Safe to store and show.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -339,6 +385,16 @@ mod tests {
 
         let error = locked.unlock(&"something else".to_owned().into());
         assert!(error.unwrap_err().to_string().contains("wrong password"));
+    }
+
+    #[test]
+    fn only_the_right_password_opens_the_settings() {
+        let password = |text: &str| SecretString::from(text.to_owned());
+        assert!(SettingsLock::new(&password("7 chars")).is_err());
+        let lock = SettingsLock::new(&password("8 chars!")).unwrap();
+        lock.check(&password("8 chars!")).unwrap();
+        let error = lock.check(&password("8 chars?")).unwrap_err();
+        assert_eq!(error.to_string(), "settings password: wrong password");
     }
 
     #[test]

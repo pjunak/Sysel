@@ -42,6 +42,10 @@ put the backups, and the password that opens them. Save that password in a passw
 manager and on paper. **Without it, nobody can open the encrypted backups.** After
 that, Sysel lives in the tray.
 
+In the window, Overview and History show how the backups are doing. Backups, Servers
+and Settings are for changing them, and can have a password of their own, set under
+Settings.
+
 If that computer is gone, install Sysel on another one, choose Open a backup file on
 its first page, and enter the password. The backup needs the `sysel-key-….age` file
 from the same folder, so always copy the whole folder.

@@ -1,6 +1,7 @@
 //! Puts the parts together: the worker, the tray and the messages.
 
 mod commands;
+mod lock;
 mod plan;
 mod status;
 mod system;
@@ -16,9 +17,10 @@ use std::thread;
 use std::time::Duration;
 
 use sysel_core::config::default_folder;
-use tauri::{AppHandle, Emitter, Manager, RunEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 
 use commands::Backend;
+use lock::Lock;
 use status::Status;
 use system::Click;
 use tray::Tray;
@@ -48,6 +50,7 @@ pub fn start() -> Result<(), Box<dyn Error>> {
             commands::history,
             commands::import_settings,
             commands::install_update,
+            commands::lock_settings,
             commands::look_for_update,
             commands::measure,
             commands::pause,
@@ -62,6 +65,7 @@ pub fn start() -> Result<(), Box<dyn Error>> {
             commands::save_job,
             commands::save_server,
             commands::set_pinned,
+            commands::set_settings_password,
             commands::settings,
             commands::show_changes,
             commands::show_in_explorer,
@@ -73,10 +77,17 @@ pub fn start() -> Result<(), Box<dyn Error>> {
             commands::stop,
             commands::stop_task,
             commands::trust,
+            commands::unlock_settings,
             commands::updates,
             commands::usage,
             commands::verify,
         ])
+        .on_window_event(|window, event| {
+            // Whoever opens the window next has to enter the password again.
+            if matches!(event, WindowEvent::Destroyed) {
+                window.state::<Lock>().close();
+            }
+        })
         .setup(move |app| {
             let handle = app.handle().clone();
             // Without a name, notifications still work, if less nicely.
@@ -88,7 +99,9 @@ pub fn start() -> Result<(), Box<dyn Error>> {
             let updates = Updates::new(handle.clone(), files.clone(), worker.clone());
             updates.start()?;
             app.manage(updates);
-            app.manage(Backend::new(files, worker.clone()));
+            let lock = Lock::new(files.clone());
+            app.manage(lock.clone());
+            app.manage(Backend::new(files, worker.clone(), lock));
             app.manage(WebviewFolder(webview));
             app.manage(TraySlot(Mutex::new(None)));
             show_tray(&handle);

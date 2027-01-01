@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
 import { api } from './api.ts';
 import { Button, Logo, Page, Problem } from './components.tsx';
@@ -10,6 +10,7 @@ import { Overview } from './pages/Overview.tsx';
 import { Servers } from './pages/Servers.tsx';
 import { Settings } from './pages/Settings.tsx';
 import { Setup } from './pages/Setup.tsx';
+import { LockedPage, UnlockDialog } from './parts/Lock.tsx';
 
 /** Looking at what happens is kept apart from changing it. */
 const GROUPS = [
@@ -29,6 +30,8 @@ const GROUPS = [
     ],
   },
 ];
+/** What needs the settings password, if there is one. */
+const SETUP = ['backups', 'servers', 'settings'];
 /** The entries for pages that have none of their own. */
 const PARENTS: Record<string, string> = { '': 'overview', edit: 'backups', setup: 'backups' };
 
@@ -38,14 +41,33 @@ export function App() {
   const [page = '', id] = usePage().split('/');
   const current = PARENTS[page] ?? page;
 
+  const reload = settings.reload;
+  // Answers whoever is waiting for the password.
+  const [waiting, setWaiting] = useState<(unlocked: boolean) => void>();
+  const unlock = () =>
+    settings.value?.locked
+      ? new Promise<boolean>((resolve) => setWaiting(() => resolve))
+      : Promise.resolve(true);
+  const unlocked = async (unlocked: boolean) => {
+    setWaiting(undefined);
+    if (unlocked) await reload();
+    waiting?.(unlocked);
+  };
+  const lock = async () => {
+    await api.lockSettings();
+    await reload();
+  };
+  const locked = settings.value?.locked ?? false;
+
   let content = null;
   if (settings.error) {
-    content = <Broken error={settings.error} retry={settings.reload} />;
+    content = <Broken error={settings.error} retry={reload} />;
   } else if (settings.value && status) {
-    const app = { settings: settings.value, status, reload: settings.reload };
+    const app = { settings: settings.value, status, reload, unlock };
     content = (
       <AppContext value={app}>
-        <CurrentPage page={page} id={id} />
+        {locked && SETUP.includes(current) ? <LockedPage /> : <CurrentPage page={page} id={id} />}
+        {waiting && <UnlockDialog onDone={unlocked} />}
       </AppContext>
     );
   }
@@ -66,6 +88,15 @@ export function App() {
             ))}
           </div>
         ))}
+        {settings.value?.hasSettingsPassword && (
+          <div className="group">
+            {locked ? (
+              <div className="group-title">Settings are locked</div>
+            ) : (
+              <Button onClick={() => void lock()}>Lock settings</Button>
+            )}
+          </div>
+        )}
       </nav>
       <main className="page">{content}</main>
     </div>

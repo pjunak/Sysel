@@ -55,6 +55,7 @@ not happen.
 | `tray` | Icon and menu |
 | `window` | Opens the window. It is gone, with all its memory, once closed |
 | `commands` | What the window can ask for |
+| `lock` | The optional password that protects the settings |
 | `updates` | Looks for new versions and installs them |
 | `system` | What only Windows can do: full-screen check, registry, notifications |
 
@@ -76,6 +77,11 @@ The window is a small React app in `ui/`, shown by the WebView2 of Windows. It h
 no logic of its own: it asks for data, shows it and sends requests. `api.ts` lists
 all of them and must match `commands.rs`. The app checks everything that arrives,
 as it does with a settings file that was edited by hand.
+
+Pages that show something (`Overview`, `History`) are kept apart from those that
+change something. If there is a settings password, the window hides the latter, but
+what counts is `commands.rs`: `Backend::edit` and `check_lock` refuse every change
+until the password has been entered.
 
 ## Updates
 

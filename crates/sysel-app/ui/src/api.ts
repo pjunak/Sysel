@@ -72,6 +72,10 @@ export interface Settings {
   config: Config;
   hasPassword: boolean;
   minPassword: number;
+  hasSettingsPassword: boolean;
+  minSettingsPassword: number;
+  /** Whether that password has to be entered before anything can be changed. */
+  locked: boolean;
   startsWithWindows: boolean;
   /** Where Sysel's own SSH key is, or will be once it is made. */
   sshKeyFile: string;
@@ -209,6 +213,10 @@ export const api = {
   checkPassword: (password: string) => invoke<void>('check_password', { password }),
   changePassword: (old: string, next: string) =>
     invoke<void>('change_password', { old, new: next }),
+  unlockSettings: (password: string) => invoke<void>('unlock_settings', { password }),
+  lockSettings: () => invoke<void>('lock_settings'),
+  /** Without a password, the settings are not protected any more. */
+  setSettingsPassword: (password?: string) => invoke<void>('set_settings_password', { password }),
   updates: () => invoke<Updates>('updates'),
   lookForUpdate: () => invoke<Updates>('look_for_update'),
   /** Ends the app. It answers only if that fails. */

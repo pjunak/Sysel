@@ -9,6 +9,7 @@ import {
 } from '../components.tsx';
 import { size, spaceNeeded } from '../format.ts';
 import { useAction, useApp, useLoad } from '../hooks.ts';
+import { LockSettings } from '../parts/Lock.tsx';
 import { PasswordSettings } from '../parts/Password.tsx';
 import { UpdateSettings } from '../parts/Updates.tsx';
 
@@ -56,9 +57,14 @@ export function Settings() {
           )}
         </div>
       </Section>
-      <Section title="Password">
+      <Section title="Password of the backups">
         <div className="panel stack wide">
           <PasswordSettings />
+        </div>
+      </Section>
+      <Section title="Settings password">
+        <div className="panel">
+          <LockSettings />
         </div>
       </Section>
       <Section title="Updates">
