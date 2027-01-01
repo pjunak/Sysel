@@ -4295,7 +4295,7 @@ dependencies = [
 
 [[package]]
 name = "sysel-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "jiff",
  "serde",
@@ -4314,7 +4314,7 @@ dependencies = [
 
 [[package]]
 name = "sysel-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "jiff",
@@ -4324,7 +4324,7 @@ dependencies = [
 
 [[package]]
 name = "sysel-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "age",
  "base64 0.23.1",
