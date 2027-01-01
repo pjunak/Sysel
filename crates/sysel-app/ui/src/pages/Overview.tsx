@@ -2,9 +2,36 @@ import { type Job, type RunRecord, type Usage, api } from '../api.ts';
 import { Bar, Button, Page, Problem, Section } from '../components.tsx';
 import { count, dayAndTime, lastDays, origin, size } from '../format.ts';
 import { useAction, useApp, useLoad } from '../hooks.ts';
+import { OtherArchive } from '../parts/Archive.tsx';
 import { UpdateHint } from '../parts/Updates.tsx';
 
 export function Overview() {
+  return useApp().settings.config.jobs.length > 0 ? <Backups /> : <NoBackups />;
+}
+
+/** Before the first backup. Setting one up happens on a page of its own. */
+function NoBackups() {
+  return (
+    <Page
+      title="No backups set up yet"
+      intro={
+        <p className="intro muted">
+          Once there is one, this page shows when it ran, whether it worked and how much it takes.
+        </p>
+      }
+    >
+      <UpdateHint />
+      <div>
+        <Button primary onClick={() => (location.hash = 'setup')}>
+          Set up the first backup
+        </Button>
+      </div>
+      <OtherArchive />
+    </Page>
+  );
+}
+
+function Backups() {
   const { settings, status } = useApp();
   // What is shown here changes when a backup starts or ends.
   const history = useLoad(api.history, status.working);

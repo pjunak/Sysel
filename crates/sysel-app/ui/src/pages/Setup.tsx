@@ -14,7 +14,6 @@ import {
 } from '../components.tsx';
 import { newId, passwordProblem } from '../format.ts';
 import { useAction, useApp } from '../hooks.ts';
-import { OtherArchive } from '../parts/Archive.tsx';
 import { Connect } from '../parts/Connect.tsx';
 import { NO_PASSWORD, NewPasswordFields, PasswordAdvice } from '../parts/Password.tsx';
 
@@ -74,7 +73,7 @@ export function Setup() {
       await api.saveJob(job, true);
       if (autostart) await api.startWithWindows(true);
       await api.runNow(job.id);
-      // From here on there is something to back up, and the overview takes over.
+      // From here on there is a backup, so the app shows the overview.
       await reload();
     });
 
@@ -122,7 +121,6 @@ export function Setup() {
             </Button>
           </div>
           <Problem text={error} />
-          <OtherArchive />
         </Page>
       );
 

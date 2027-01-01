@@ -81,6 +81,23 @@ h2 {
   background: var(--navigation);
 }
 
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.group + .group {
+  margin-top: 16px;
+}
+
+.group-title {
+  padding: 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .navigation a {
   padding: 12px;
   border-radius: var(--radius);
@@ -129,6 +146,15 @@ h2 {
   .brand {
     width: 100%;
     padding-bottom: 4px;
+  }
+
+  .group {
+    flex-flow: row wrap;
+    align-items: center;
+  }
+
+  .group + .group {
+    margin-top: 0;
   }
 
   .page {

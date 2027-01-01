@@ -123,8 +123,8 @@ impl Status {
         if let Some(working) = working {
             status.describe_work(working, memory.read_bytes(&working.job));
         } else if !status.ready {
-            status.title = "Nothing is backed up yet".into();
-            status.detail = "Choose what to back up first.".into();
+            status.title = "No backups set up yet".into();
+            status.detail = "Set up the first one to get started.".into();
         } else {
             status.describe_rest(plan, memory, waiting);
         }

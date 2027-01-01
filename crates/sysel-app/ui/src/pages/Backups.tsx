@@ -5,19 +5,21 @@ import { Button, Page, Problem, SizeTable } from '../components.tsx';
 import { origin } from '../format.ts';
 import { useAction, useApp } from '../hooks.ts';
 
-/** What to back up. */
+/** What is backed up, from where, to where and how. */
 export function Backups() {
   const { jobs } = useApp().settings.config;
+  // The first one comes with a guide.
+  const add = () => (location.hash = jobs.length > 0 ? 'edit' : 'setup');
   return (
     <Page
-      title="What to back up"
+      title="Backups"
       actions={
-        <Button primary onClick={() => (location.hash = 'edit')}>
+        <Button primary onClick={add}>
           Add a backup
         </Button>
       }
     >
-      {jobs.length === 0 && <p className="muted">Nothing is backed up yet.</p>}
+      {jobs.length === 0 && <p className="muted">No backups set up yet.</p>}
       {jobs.map((job) => (
         <JobPanel key={job.id} job={job} />
       ))}
