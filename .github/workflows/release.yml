@@ -54,6 +54,10 @@ jobs:
 
       - name: Build
         working-directory: crates/sysel-app/ui
+        # Who Sysel is to Google. Both end up in the program, so neither is secret.
+        env:
+          SYSEL_GOOGLE_CLIENT_ID: ${{ vars.SYSEL_GOOGLE_CLIENT_ID }}
+          SYSEL_GOOGLE_CLIENT_SECRET: ${{ secrets.SYSEL_GOOGLE_CLIENT_SECRET }}
         run: npm ci && npm run tauri -- build --ci -- --locked
 
       - uses: actions/upload-artifact@v7

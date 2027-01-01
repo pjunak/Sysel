@@ -21,6 +21,8 @@ If yours is similar, you are welcome to it.
   like. Only your password opens the backups, and it is never stored.
 - **Complete or not there.** An archive gets its final name only after it has
   been read back and compared. Old copies are deleted only after that.
+- **Google Drive, if you like.** The Windows app can put encrypted backups there, in
+  addition to a folder or instead of one. It sees no other files on your Drive.
 - **Says what is missing.** Files that could not be read are listed, not hidden.
 - **No lock-in.** Archives are ordinary `tar`, `zstd` and `age` files.
   [Opening them without Sysel](docs/FORMAT.md) takes one command.
@@ -46,13 +48,19 @@ In the window, Overview and History show how the backups are doing. Backups, Ser
 and Settings are for changing them, and can have a password of their own, set under
 Settings.
 
-If that computer is gone, install Sysel on another one, choose Open a backup file on
-its first page, and enter the password. The backup needs the `sysel-key-….age` file
-from the same folder, so always copy the whole folder.
+For Google Drive, choose it as the destination of a backup and sign in in your
+browser. Each backup is uploaded right after it is finished. Old copies there are
+deleted by the same rules as in a folder, but only after the new one has arrived
+undamaged.
+
+If that computer is gone, install Sysel on another one, choose Open a backup file or
+look on Google Drive on its first page, and enter the password. A backup in a folder
+needs the `sysel-key-….age` file next to it, so always copy the whole folder.
 
 To build the app yourself, you need [Rust](https://rustup.rs), whose right version
 installs itself, and [Node.js](https://nodejs.org). Such a copy does not look for
-updates.
+updates, and it offers Google Drive only with a
+[registration of your own](docs/RELEASING.md#once-google-drive).
 
 ```sh
 cd crates/sysel-app/ui
@@ -98,6 +106,7 @@ address = "me@example.com"         # or a host from your SSH configuration
 id = "server-apps"                 # part of the file names, so keep it
 name = "Server apps"
 destination = 'E:\Backups\Server'
+google_drive = "copy"              # optional: the Windows app uploads it as well
 
 [jobs.source]
 kind = "server"

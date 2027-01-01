@@ -35,6 +35,32 @@ yourself, and give it to nobody but GitHub, which stores it as a secret.
 Without `pubkey`, the app still builds and installs, but never looks for updates,
 and the workflow refuses to draft a release.
 
+## Once: Google Drive
+
+Google lets only registered programs in. Without this, everything else works, and the
+window does not mention Google Drive.
+
+1. In the [Google Cloud console](https://console.cloud.google.com), create a project
+   and enable the Google Drive API in it.
+2. Under Google Auth Platform, fill in the branding with the name `Sysel` and your
+   address, and choose External as the audience.
+3. Under Data Access, add only the scope `.../auth/drive.file`. It is not a sensitive
+   one, so Google does not have to review the program.
+4. Under Audience, choose Publish app. While it is in testing, every sign-in ends
+   after seven days.
+5. Under Clients, create one of the type Desktop app.
+6. Give its id and secret to GitHub. Both commands ask for the value:
+
+   ```powershell
+   gh variable set SYSEL_GOOGLE_CLIENT_ID
+   gh secret set SYSEL_GOOGLE_CLIENT_SECRET
+   ```
+
+The next release contains them. Google calls the second one a secret, but it is part
+of every copy of the program. For a build of your own, set both as environment
+variables. Keep the registration: without it, nobody can sign in any more, and a new
+one cannot see the files of the old one.
+
 ## Every time
 
 1. Change `version` in `Cargo.toml`, run the [checks](../AGENTS.md#checks), which

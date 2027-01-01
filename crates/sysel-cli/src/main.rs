@@ -324,6 +324,9 @@ fn run(cli: &Cli, job: &str, rehearse: bool, cancel: &CancelToken) -> Result<()>
         size(outcome.backup.manifest.size),
         outcome.backup.path.display()
     );
+    if job.google_drive.is_some() {
+        println!("The Windows app uploads it to Google Drive.");
+    }
     notes(
         "Not backed up",
         outcome.report.skipped_total,

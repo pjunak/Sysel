@@ -49,8 +49,9 @@ not happen.
 
 | Module of `sysel-app` | Responsibility |
 |---|---|
-| `worker` | The one thread that waits and runs backups, one at a time |
+| `worker` | The one thread that waits, runs backups and uploads them, one at a time |
 | `plan` | Which backup is due: set times, retries, skipped days. Pure calculation |
+| `google` | Google Drive: signing in (`account`), single files (`drive`), and what to send, delete and fetch (`copies`) |
 | `status` | The state in words, for the tray and the window |
 | `tray` | Icon and menu |
 | `window` | Opens the window. It is gone, with all its memory, once closed |
@@ -65,8 +66,8 @@ clock or the settings may change. The files are read again only if they changed,
 the command line and a text editor can be used at the same time.
 
 `state.json`, next to the settings, holds what the history cannot say: when a
-backup was added, what was skipped, and which failed run will be repeated. Without
-it, the app still works.
+backup was added, what was skipped, which failed run will be repeated, and whether
+the newest backup has reached Google Drive. Without it, the app still works.
 
 A failure that may go away by itself is tried again after 5 and after 30 minutes.
 Only then is the user told. Everything else is reported at once, since repeating a
@@ -82,6 +83,34 @@ Pages that show something (`Overview`, `History`) are kept apart from those that
 change something. If there is a settings password, the window hides the latter, but
 what counts is `commands.rs`: `Backend::edit` and `check_lock` refuse every change
 until the password has been entered.
+
+## Google Drive
+
+The engine knows nothing about it but the setting `google_drive`. A backup is made in
+a folder first, as always. If it is to be only on Google Drive, that folder is
+`waiting` in the app's local data.
+
+Uploading is a separate step of the worker, with its own retries, so that a broken
+connection never makes Sysel read the files again. `plan` compares the newest backup
+in the history with what `state.json` says about uploads. Then `copies` does this:
+
+1. Put the folder `Sysel`, the locked key and the manifest on the Drive.
+2. Upload the archive in parts. `upload.json` remembers where, so that it goes on
+   after a broken connection or a restart.
+3. Compare Google's SHA-256 with the one in the manifest. A file that differs is
+   deleted again, and the upload counts as failed.
+4. Delete the local copy, if the backup is to be only on Google Drive.
+5. Delete the older copies on the Drive that `retention.rs` does not keep.
+
+Files on the Drive carry notes that only Sysel sees: what they are, the id of their
+key, and whether to keep them for good. Two computers with different keys therefore
+never delete each other's backups.
+
+The tests in `google/fake.rs` run against a made-up Google. To try the whole app with
+it, start `cargo test -p sysel-app serve -- --ignored`, and a debug build with
+`SYSEL_MADE_UP_GOOGLE` set to the address that it prints. `SYSEL_GOOGLE_CLIENT_ID` and
+`SYSEL_GOOGLE_CLIENT_SECRET` must be `sysel` and `not secret` while building. Such a
+copy opens no browser, so open the address from the window yourself.
 
 ## Updates
 
@@ -107,6 +136,10 @@ program next to them. Python is on almost every server and its standard library
 has all that is needed. `agent.py` is sent through standard input for each run,
 so there is nothing to install, update or clean up. The settings travel inside
 it, not on the command line, where other users of the server could read them.
+
+**Google's interface, not its synced folder.** A synced folder cannot tell whether a
+file has arrived, and it keeps every backup on this computer as well. Saving into one
+still works, since it is just a folder.
 
 **Full copies, not increments.** Each backup is one file that depends on no
 other. The price is disk space.

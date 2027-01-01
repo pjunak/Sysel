@@ -13,6 +13,7 @@ it is meant to protect against, how, and where that ends.
 | The transfer breaks, the disk fails | Every archive is checked for completeness and read back before it counts. |
 | A harmful archive or server | Restoring writes only inside a new folder, never replaces a file, never writes through a link, and refuses paths that lead elsewhere. |
 | A false update | Installed only when the user clicks, and only if it is signed with the owner's key, for exactly the version that was announced. A changed file is refused, and so is an old version passed off as new. |
+| Google, or someone who gets into the Google account | Only encrypted backups go to Google Drive. They see what the finder of a backup disk sees. |
 | Other users of the server | They cannot see what is backed up. Temporary snapshots are in a folder that only the owner can open. |
 
 ## What it does not protect against
@@ -110,12 +111,33 @@ A job's `before` command is run by the server's shell exactly as written. Whoeve
 can change the settings file can run commands on the server. The command is stored
 as plain text, so it must not contain a password.
 
+## Google Drive
+
+Nothing goes there unless the user chooses it for a backup and signs in. Only
+encrypted backups can, with their manifests and the locked key.
+
+- **Signing in** happens in the user's browser, so Sysel never sees the Google
+  password. The browser brings the answer back to an address on this computer. Sysel
+  accepts only the answer to its own question, and a code that another program steals
+  on the way is worthless (PKCE).
+- **The permission** covers only files that Sysel has made itself (`drive.file`). It
+  cannot read, change or even list anything else on the Drive.
+- **Where it is kept:** in the Credential Manager of Windows, encrypted for the
+  Windows account, never in the settings. Programs that run in the same account can
+  read it there. They could then delete the backups on the Drive, but not open them.
+- **Signing out** deletes it here and takes it back at Google. The user can also take
+  it back in the settings of the Google account.
+- **Old copies are deleted for good**, not moved to the trash, where they would still
+  take up space.
+- The client id and "client secret" in the program identify Sysel to Google. Anyone
+  can read them in any copy. They open nothing by themselves.
+
 ## Updates
 
 Once a day, an installed copy asks GitHub for the newest version. GitHub sees the
 internet address of the computer, as with any website. Nothing else is sent, and it
 can be turned off in the settings. A backup itself never contacts anyone but the
-user's own server.
+user's own server and, if the user has chosen that, Google Drive.
 
 ## In the code
 
