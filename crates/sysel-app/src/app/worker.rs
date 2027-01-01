@@ -226,9 +226,12 @@ impl Worker {
         self.save_memory();
     }
 
-    /// Tries again what did not work without Google's permission.
+    /// Tries again at once what did not work without Google's permission.
     pub fn signed_in(&self) {
-        self.request(|state| state.memory.transfer_again(None));
+        self.request(|state| {
+            let again = state.memory.transfer_again(None);
+            state.hurry.extend(again);
+        });
         self.save_memory();
     }
 
@@ -935,8 +938,13 @@ mod tests {
         fixture.worker.try_again("docs".parse().unwrap());
         fixture.wait_for(|status| status.mood == Mood::Working);
         fixture.wait_for(|status| status.mood == Mood::Problem);
+        // The user has just signed in to get it there, so nothing holds it up.
+        fixture.worker.pause(true);
         fixture.worker.signed_in();
-        fixture.wait_for(|status| status.mood == Mood::Asleep);
+        fixture.wait_for(|status| {
+            let mut transfers = status.transfers.iter();
+            transfers.any(|transfer| transfer.state == TransferState::Done)
+        });
         assert_eq!(fixture.google.lock().unwrap().sent, 3);
         assert_eq!(fixture.records().len(), 1);
     }

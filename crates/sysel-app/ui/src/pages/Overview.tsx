@@ -40,6 +40,7 @@ function Backups() {
   const history = useLoad(api.history, status.working);
   const usage = useLoad(api.usage, status.working);
   const drive = useDrive(settings.config.jobs.some((job) => job.google_drive));
+  const space = disks(usage.value ?? [], settings.config.jobs);
   const { error, run } = useAction();
   const copies = ({ id, google_drive }: Job): Copy[] | undefined =>
     google_drive === 'only'
@@ -105,12 +106,14 @@ function Backups() {
       <Section title="Disk space" actions={<a href="#settings">Change what is kept</a>}>
         <Problem text={usage.error} />
         <Problem text={drive.error} />
-        <div className="panel list">
-          {disks(usage.value ?? [], settings.config.jobs).map((disk) => (
-            <DiskSpace key={disk.name} {...disk} />
-          ))}
-          {drive.value && <DriveSpace drive={drive.value} />}
-        </div>
+        {(space.length > 0 || drive.value) && (
+          <div className="panel list">
+            {space.map((disk) => (
+              <DiskSpace key={disk.name} {...disk} />
+            ))}
+            {drive.value && <DriveSpace drive={drive.value} />}
+          </div>
+        )}
       </Section>
     </Page>
   );

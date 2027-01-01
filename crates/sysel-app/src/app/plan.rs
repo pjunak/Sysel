@@ -275,12 +275,14 @@ impl Memory {
         is_news
     }
 
-    /// Makes uploads that did not work due again: those of `job`, or all.
-    pub fn transfer_again(&mut self, job: Option<&Id>) {
-        self.transfers.retain(|id, transfer| {
-            matches!(transfer.result, TransferResult::Done { .. })
-                || job.is_some_and(|job| job != id)
+    /// Makes uploads that did not work due again: that of `job`, or all. Returns
+    /// whose they are.
+    pub fn transfer_again(&mut self, job: Option<&Id>) -> Vec<Id> {
+        let again = self.transfers.extract_if(.., |id, transfer| {
+            !matches!(transfer.result, TransferResult::Done { .. })
+                && job.is_none_or(|job| job == id)
         });
+        again.map(|(id, _)| id).collect()
     }
 
     /// Whether the last run of `job` failed and will be repeated.
@@ -548,13 +550,13 @@ mod tests {
         assert!(!fail(&mut day, start));
         assert_eq!(next(&day, start), Some(at("2026-12-30T02:03:00")));
 
-        day.memory.transfer_again(None);
+        assert_eq!(day.memory.transfer_again(None), std::slice::from_ref(&id));
         assert_eq!(next(&day, start), Some(at(start)));
         let done = TransferEnd::Done {
             cleanup_error: None,
         };
         day.memory.transferred(&id, Path::new(archive), done);
-        day.memory.transfer_again(Some(&id));
+        assert!(day.memory.transfer_again(Some(&id)).is_empty());
         assert_eq!(next(&day, "2027-01-05T20:03:00"), None);
     }
 
