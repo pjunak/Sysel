@@ -23,6 +23,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
+use super::google::{self, Google, Restoring, archive_folder};
 use super::lock::Lock;
 use super::status::{Status, Step, sentence};
 use super::system;
@@ -90,10 +91,17 @@ fn explain(error: &Error) -> String {
 
 /// Runs something slow without blocking the window.
 async fn slowly<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Answer<T> {
+    at_google(move || work().map_err(google::Error::from)).await
+}
+
+/// The same for something that may fail because of Google.
+async fn at_google<T: Send + 'static>(
+    work: impl FnOnce() -> std::result::Result<T, google::Error> + Send + 'static,
+) -> Answer<T> {
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|_| "Sysel made an internal mistake.".to_owned())?
-        .map_err(|error| explain(&error))
+        .map_err(|error| sentence(&error.to_string()))
 }
 
 /// The settings, for the window.
@@ -111,10 +119,16 @@ pub struct Settings {
     starts_with_windows: bool,
     /// Where Sysel's own SSH key is, or will be once it is made.
     ssh_key_file: PathBuf,
+    /// Whether this copy can use Google Drive at all.
+    google_possible: bool,
+    /// The Google account that Sysel is signed in to.
+    google_account: Option<String>,
+    /// Where backups wait that are kept only on Google Drive.
+    waiting_folder: PathBuf,
 }
 
 #[tauri::command]
-pub fn settings(backend: State<'_, Backend>) -> Answer<Settings> {
+pub fn settings(backend: State<'_, Backend>, google: State<'_, Google>) -> Answer<Settings> {
     let mut config = backend.files.load_config().map_err(|e| explain(&e))?;
     Ok(Settings {
         // The window has no use for the key itself.
@@ -126,6 +140,12 @@ pub fn settings(backend: State<'_, Backend>) -> Answer<Settings> {
         config,
         starts_with_windows: system::starts_with_windows(),
         ssh_key_file: backend.files.ssh_key(),
+        google_possible: google.is_possible(),
+        google_account: google.account().unwrap_or_else(|error| {
+            eprintln!("Warning: {error}");
+            None
+        }),
+        waiting_folder: backend.files.waiting.clone(),
     })
 }
 
@@ -670,6 +690,23 @@ pub struct RestoredTo {
     missing_total: u64,
 }
 
+impl RestoredTo {
+    fn new(folder: PathBuf, restored: Restored) -> Self {
+        let Restored {
+            files,
+            skipped,
+            report,
+        } = restored;
+        Self {
+            folder,
+            files,
+            skipped,
+            missing: report.skipped,
+            missing_total: report.skipped_total,
+        }
+    }
+}
+
 /// Unpacks an archive into a new folder inside `folder`.
 #[tauri::command]
 pub async fn restore(
@@ -685,12 +722,9 @@ pub async fn restore(
     slowly(move || {
         let _task = task;
         let key = key_for(&files, &archive, &password)?;
-        let folder = folder.join(restored_name(&archive));
-        let Restored {
-            files,
-            skipped,
-            report,
-        } = archive::restore(
+        let name = archive.file_name().unwrap_or_default().to_string_lossy();
+        let folder = folder.join(archive_folder(&name));
+        let restored = archive::restore(
             &archive,
             key.as_ref(),
             &folder,
@@ -699,21 +733,126 @@ pub async fn restore(
                 let _ = on_step.send(step);
             }),
         )?;
-        Ok(RestoredTo {
-            folder,
-            files,
-            skipped,
-            missing: report.skipped,
-            missing_total: report.skipped_total,
+        Ok(RestoredTo::new(folder, restored))
+    })
+    .await
+}
+
+/// Lets the user sign in to Google in their browser. `on_address` gets the address,
+/// in case that does not open.
+#[tauri::command]
+pub async fn google_sign_in(
+    backend: State<'_, Backend>,
+    google: State<'_, Google>,
+    on_address: Channel<String>,
+) -> Answer<()> {
+    backend.check_lock()?;
+    let (google, cancel) = (google.inner().clone(), backend.begin_task());
+    let worker = backend.worker.clone();
+    at_google(move || {
+        let open = |address: &str| {
+            let _ = on_address.send(address.to_owned());
+            // The user can still open the address by hand.
+            if !google.is_made_up()
+                && let Err(error) = system::open_page(address)
+            {
+                eprintln!("Warning: {error}");
+            }
+        };
+        google.sign_in(open, &cancel)?;
+        worker.signed_in();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn google_sign_out(backend: State<'_, Backend>, google: State<'_, Google>) -> Answer<()> {
+    backend.check_lock()?;
+    let google = google.inner().clone();
+    at_google(move || google.sign_out()).await
+}
+
+/// What is on the user's Google Drive.
+#[derive(Serialize)]
+pub struct DriveState {
+    used: u64,
+    /// Missing if there is no limit.
+    total: Option<u64>,
+    /// Newest first, also those of other computers.
+    copies: Vec<google::OnDrive>,
+}
+
+#[tauri::command]
+pub async fn google_drive(
+    backend: State<'_, Backend>,
+    google: State<'_, Google>,
+) -> Answer<DriveState> {
+    let (files, google) = (backend.files.clone(), google.inner().clone());
+    at_google(move || {
+        let config = files.load_config()?;
+        let space = google.space()?;
+        Ok(DriveState {
+            used: space.used,
+            total: space.total,
+            copies: google.copies(&config)?,
         })
     })
     .await
 }
 
-/// `apps_20261231T190000Z` for `apps_20261231T190000Z.tar.zst.age`.
-fn restored_name(archive: &Path) -> String {
-    let name = archive.file_name().unwrap_or_default().to_string_lossy();
-    name.split('.').next().unwrap_or("Sysel").to_owned()
+/// Uploads the newest backup again after a failure or a stop.
+#[tauri::command]
+pub fn send_now(backend: State<'_, Backend>, job: Id) {
+    backend.worker.send_now(job);
+}
+
+#[tauri::command]
+pub async fn pin_on_drive(
+    backend: State<'_, Backend>,
+    google: State<'_, Google>,
+    id: String,
+    pinned: bool,
+) -> Answer<()> {
+    backend.check_lock()?;
+    let google = google.inner().clone();
+    at_google(move || google.set_pinned(&id, pinned)).await
+}
+
+/// Downloads a backup from Google Drive and unpacks it into a new folder inside
+/// `folder`.
+#[tauri::command]
+pub async fn restore_from_drive(
+    backend: State<'_, Backend>,
+    google: State<'_, Google>,
+    id: String,
+    password: String,
+    folder: PathBuf,
+    on_step: Channel<Step>,
+) -> Answer<RestoredTo> {
+    let (files, cancel) = (backend.files.clone(), backend.begin_task());
+    let (google, password) = (google.inner().clone(), SecretString::from(password));
+    let task = backend.worker.begin_task();
+    at_google(move || {
+        let _task = task;
+        // The key on the Drive is enough, so the settings need not be readable.
+        let locked = files
+            .load_config()
+            .ok()
+            .and_then(|config| config.locked_key);
+        let what = Restoring {
+            id: &id,
+            password: &password,
+            locked: locked.as_ref(),
+            folder: &folder,
+        };
+        let mut report = Step::sometimes(move |step| {
+            let _ = on_step.send(step);
+        });
+        let (folder, restored) = google.restore(&what, &cancel, &mut report)?;
+        Ok(RestoredTo::new(folder, restored))
+    })
+    .await
 }
 
 /// Lets the user choose a folder. `None` if they changed their mind.
@@ -777,6 +916,7 @@ mod tests {
             id: id.parse().unwrap(),
             name: name.into(),
             destination: "C:/Backups".into(),
+            google_drive: None,
             encrypt: false,
             schedule: None,
             retention: None,
@@ -834,7 +974,7 @@ mod tests {
 
     #[test]
     fn files_are_restored_into_a_folder_named_after_the_archive() {
-        let name = restored_name(Path::new("E:/Backups/apps_20261231T190000Z.tar.zst.age"));
+        let name = archive_folder("apps_20261231T190000Z.tar.zst.age");
         assert_eq!(name, "apps_20261231T190000Z");
     }
 }

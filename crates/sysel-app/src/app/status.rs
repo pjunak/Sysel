@@ -7,11 +7,11 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::Serialize;
 use sysel_core::Progress;
-use sysel_core::config::{Id, Job};
+use sysel_core::config::{GoogleDrive, Id, Job};
 use sysel_core::disk::size_text;
 use sysel_core::history::{Record, RunResult};
 
-use super::plan::{Memory, Plan};
+use super::plan::{Memory, Plan, TransferResult};
 
 /// Decides the look of the tray icon.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -41,6 +41,26 @@ pub struct Status {
     /// Whether today's run has been skipped, and whether it could be.
     pub skipping: bool,
     pub can_skip: bool,
+    /// The newest backup of each job that belongs on Google Drive.
+    pub transfers: Vec<Transfer>,
+}
+
+/// Whether the newest backup of a job is on Google Drive.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Transfer {
+    pub job: Id,
+    pub state: TransferState,
+    /// What went wrong, as a sentence.
+    pub problem: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TransferState {
+    Waiting,
+    Done,
+    Stopped,
+    Failed,
 }
 
 /// The backup that is running.
@@ -48,6 +68,8 @@ pub struct Status {
 pub struct Working {
     pub job: Id,
     pub name: String,
+    /// Whether the backup is finished and on its way to Google Drive.
+    pub sending: bool,
     pub step: Step,
 }
 
@@ -65,19 +87,48 @@ pub enum Step {
         bytes: u64,
         total: u64,
     },
+    Uploading {
+        bytes: u64,
+        total: u64,
+    },
+    Downloading {
+        bytes: u64,
+        total: u64,
+    },
 }
 
 impl Step {
     /// Passes progress on, but only a few times a second.
     pub fn sender(mut send: impl FnMut(Self)) -> impl FnMut(Progress<'_>) {
-        const EVERY: Duration = Duration::from_millis(300);
-        let mut last: Option<Instant> = None;
+        let mut is_time = every_moment();
         move |progress| {
-            if last.is_none_or(|last| last.elapsed() >= EVERY) {
-                last = Some(Instant::now());
+            if is_time() {
                 send(progress.into());
             }
         }
+    }
+
+    /// The same for steps.
+    pub fn sometimes(mut send: impl FnMut(Self)) -> impl FnMut(Self) {
+        let mut is_time = every_moment();
+        move |step| {
+            if is_time() {
+                send(step);
+            }
+        }
+    }
+}
+
+/// Says yes only a few times a second.
+fn every_moment() -> impl FnMut() -> bool {
+    const EVERY: Duration = Duration::from_millis(300);
+    let mut last: Option<Instant> = None;
+    move || {
+        let is_time = last.is_none_or(|last| last.elapsed() >= EVERY);
+        if is_time {
+            last = Some(Instant::now());
+        }
+        is_time
     }
 }
 
@@ -118,6 +169,7 @@ impl Status {
             paused: memory.paused,
             skipping: memory.is_skipping(plan.now),
             can_skip: memory.can_skip(plan),
+            transfers: transfers(plan, memory),
             ..Self::default()
         };
         if let Some(working) = working {
@@ -134,7 +186,11 @@ impl Status {
     fn describe_work(&mut self, working: &Working, expected: Option<u64>) {
         self.mood = Mood::Working;
         self.working = Some(working.job.clone());
-        self.title = format!("Backing up {}", working.name);
+        self.title = if working.sending {
+            format!("Uploading {} to Google Drive", working.name)
+        } else {
+            format!("Backing up {}", working.name)
+        };
         self.detail = match &working.step {
             Step::Starting => "Starting.".into(),
             Step::Copying { bytes, folder } => {
@@ -157,6 +213,10 @@ impl Status {
             Step::Checking { bytes, total } => {
                 self.percent = percent(*bytes, *total);
                 "Checking the finished file.".into()
+            }
+            Step::Uploading { bytes, total } | Step::Downloading { bytes, total } => {
+                self.percent = percent(*bytes, *total);
+                format!("{} of {}.", size_text(*bytes), size_text(*total))
             }
         };
     }
@@ -195,6 +255,18 @@ impl Status {
                 sentence(reason),
                 last_good(plan, Some(&job.id))
             );
+        } else if let Some((job, reason, again)) = unsent(plan, memory) {
+            self.mood = Mood::Problem;
+            self.title = format!("{} is not on Google Drive", job.name);
+            let again = again.map_or(String::new(), |again| {
+                let time = if again <= plan.now {
+                    "soon".into()
+                } else {
+                    when(again, plan.now, plan.zone)
+                };
+                format!(" Sysel tries again {time}.")
+            });
+            self.detail = format!("{} {}{again}", sentence(reason), kept_here(job));
         } else if memory.paused {
             self.title = "Paused".into();
             self.detail = format!("Nothing starts until you continue. {last}");
@@ -207,9 +279,55 @@ impl Status {
             self.title = format!("Asleep until {until}");
             self.detail = last;
         }
-        if memory.paused || (waiting.is_some() && failed.is_none()) {
+        let is_fine = self.mood != Mood::Problem;
+        if memory.paused || (waiting.is_some() && is_fine) {
             self.mood = Mood::Paused;
         }
+    }
+}
+
+fn transfers(plan: &Plan<'_>, memory: &Memory) -> Vec<Transfer> {
+    let transfers = plan.config.jobs.iter().filter_map(|job| {
+        let (state, problem) = match memory.transfer(plan, job)?.1 {
+            None => (TransferState::Waiting, None),
+            Some(TransferResult::Stopped) => (TransferState::Stopped, None),
+            Some(TransferResult::Failed { reason, .. }) => {
+                (TransferState::Failed, Some(sentence(reason)))
+            }
+            Some(TransferResult::Done { cleanup_error }) => (
+                TransferState::Done,
+                cleanup_error.as_ref().map(|error| {
+                    format!("Old copies there could not be deleted. {}", sentence(error))
+                }),
+            ),
+        };
+        Some(Transfer {
+            job: job.id.clone(),
+            state,
+            problem,
+        })
+    });
+    transfers.collect()
+}
+
+/// The first backup whose upload failed, why, and when it will be repeated.
+fn unsent<'a>(
+    plan: &Plan<'a>,
+    memory: &'a Memory,
+) -> Option<(&'a Job, &'a str, Option<Timestamp>)> {
+    plan.config.jobs.iter().find_map(|job| {
+        let TransferResult::Failed { reason, again, .. } = memory.transfer(plan, job)?.1? else {
+            return None;
+        };
+        Some((job, reason.as_str(), *again))
+    })
+}
+
+/// A sentence about what there is of a backup that is not on Google Drive.
+pub fn kept_here(job: &Job) -> &'static str {
+    match job.google_drive {
+        Some(GoogleDrive::Only) => "It is safe on this PC for now.",
+        _ => "The copy in the folder is fine.",
     }
 }
 
@@ -374,6 +492,63 @@ mod tests {
             "{}",
             status.detail
         );
+    }
+
+    #[test]
+    fn a_backup_that_is_not_on_google_drive_is_a_problem_until_it_is() {
+        use crate::app::plan::TransferEnd;
+        use std::path::Path;
+        use sysel_core::crypto::RecoveryKey;
+
+        let mut config = Config::from_toml(&format!(
+            "version = 1\npublic_key = \"{}\"\n[[jobs]]\nid = \"apps\"\nname = \"Server apps\"\n\
+             destination = \"C:/Backups\"\ngoogle_drive = \"copy\"\n\
+             source = {{ kind = \"local\", folder = \"C:/Apps\" }}",
+            RecoveryKey::generate().public_key()
+        ))
+        .unwrap();
+        let mut result = done(0);
+        if let RunResult::Done { archive, .. } = &mut result {
+            *archive = "C:/Backups/a.age".into();
+        }
+        let records = [record("2026-12-30T09:50:00", result)];
+        let mut memory = Memory::default();
+        memory.follow(&config.jobs, at("2026-12-01T10:00:00"));
+        let status = |config: &Config, memory: &Memory| {
+            let plan = Plan {
+                config,
+                records: &records,
+                now: at("2026-12-30T10:00:00"),
+                zone: &TimeZone::UTC,
+            };
+            Status::new(&plan, memory, None, None)
+        };
+        let waiting = status(&config, &memory);
+        assert_eq!(waiting.mood, Mood::Asleep);
+        assert_eq!(waiting.transfers[0].state, TransferState::Waiting);
+
+        let (id, archive) = ("apps".parse().unwrap(), Path::new("C:/Backups/a.age"));
+        let end = TransferEnd::Failed {
+            reason: "Google Drive could not be reached: no answer".into(),
+            at: Some(at("2026-12-30T09:58:00")),
+        };
+        memory.transferred(&id, archive, end);
+        let failed = status(&config, &memory);
+        assert_eq!(failed.mood, Mood::Problem);
+        assert_eq!(failed.title, "Server apps is not on Google Drive");
+        assert_eq!(
+            failed.detail,
+            "Google Drive could not be reached: no answer. The copy in the folder is fine. \
+             Sysel tries again today at 10:03."
+        );
+
+        let end = TransferEnd::Done {
+            cleanup_error: None,
+        };
+        memory.transferred(&id, archive, end);
+        assert_eq!(status(&config, &memory).mood, Mood::Asleep);
+        config.jobs[0].google_drive = None;
+        assert!(status(&config, &memory).transfers.is_empty());
     }
 
     #[test]

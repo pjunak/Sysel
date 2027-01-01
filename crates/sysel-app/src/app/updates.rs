@@ -4,7 +4,6 @@
 //! key whose public half is in `tauri.conf.json`, for exactly the version that was
 //! announced.
 
-use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use std::{io, thread};
@@ -144,11 +143,7 @@ impl Updates {
         let Some(version) = self.version_found() else {
             return Ok(());
         };
-        Command::new("explorer.exe")
-            .arg(format!("{RELEASE_PAGE}{version}"))
-            .spawn()
-            .map(drop)
-            .map_err(|e| sentence(&e.to_string()))
+        system::open_page(&format!("{RELEASE_PAGE}{version}")).map_err(|e| sentence(&e.to_string()))
     }
 
     /// Only an installed copy can be replaced by an installer, and only a build with

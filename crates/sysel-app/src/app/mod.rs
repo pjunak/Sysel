@@ -1,6 +1,7 @@
 //! Puts the parts together: the worker, the tray and the messages.
 
 mod commands;
+mod google;
 mod lock;
 mod plan;
 mod status;
@@ -16,12 +17,14 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use sysel_core::config::default_folder;
+use sysel_core::config::{Job, default_folder};
+use sysel_core::{CancelToken, Config};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WindowEvent};
 
 use commands::Backend;
+use google::{Google, Sent};
 use lock::Lock;
-use status::Status;
+use status::{Status, Step};
 use system::Click;
 use tray::Tray;
 use updates::Updates;
@@ -32,8 +35,9 @@ use worker::{Desktop, Files, Notice, Worker};
 pub fn start() -> Result<(), Box<dyn Error>> {
     let options = Options::from_args(std::env::args().skip(1))?;
     let webview = options.folder.as_ref().map(|folder| folder.join("webview"));
+    let is_usual_folder = options.folder.is_none();
     let folder = options.folder.or_else(default_folder);
-    let files = Files::in_folder(folder.ok_or("there is no folder for the settings")?);
+    let mut files = Files::in_folder(folder.ok_or("there is no folder for the settings")?);
     let app = tauri::Builder::default()
         // The first plugin, so that a second start ends before it does anything.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -48,6 +52,9 @@ pub fn start() -> Result<(), Box<dyn Error>> {
             commands::connect,
             commands::create_password,
             commands::history,
+            commands::google_drive,
+            commands::google_sign_in,
+            commands::google_sign_out,
             commands::import_settings,
             commands::install_update,
             commands::lock_settings,
@@ -56,14 +63,17 @@ pub fn start() -> Result<(), Box<dyn Error>> {
             commands::pause,
             commands::pick_archive,
             commands::pick_folder,
+            commands::pin_on_drive,
             commands::rehearse,
             commands::remove_job,
             commands::remove_server,
             commands::restore,
+            commands::restore_from_drive,
             commands::run_now,
             commands::save_general,
             commands::save_job,
             commands::save_server,
+            commands::send_now,
             commands::set_pinned,
             commands::set_settings_password,
             commands::settings,
@@ -94,7 +104,15 @@ pub fn start() -> Result<(), Box<dyn Error>> {
             if let Err(error) = system::register_name() {
                 eprintln!("Warning: {error}");
             }
-            let worker = Worker::new(files.clone(), Windows(handle.clone()));
+            if is_usual_folder {
+                // The usual folder may be copied between computers. This is too large.
+                files.waiting = app.path().app_local_data_dir()?.join("waiting");
+            }
+            let name = format!("{}/google", app.config().identifier);
+            let google = Google::new(&name, files.upload())?;
+            app.manage(google.clone());
+            let desktop = Windows(handle.clone(), google);
+            let worker = Worker::new(files.clone(), desktop);
             app.manage(worker.clone());
             let updates = Updates::new(handle.clone(), files.clone(), worker.clone());
             updates.start()?;
@@ -200,7 +218,7 @@ impl Options {
 }
 
 /// The real desktop.
-struct Windows(AppHandle);
+struct Windows(AppHandle, Google);
 
 impl Desktop for Windows {
     fn is_full_screen(&self) -> bool {
@@ -228,11 +246,21 @@ impl Desktop for Windows {
     fn notify(&self, notice: &Notice) {
         let (app, job) = (self.0.clone(), notice.job.clone());
         let shown = system::notify(notice, move |click| match click {
-            Click::TryAgain => app.state::<Worker>().run_now([job.clone()]),
+            Click::TryAgain => app.state::<Worker>().try_again(job.clone()),
             Click::Open => window::open(&app, "history"),
         });
         if let Err(error) = shown {
             eprintln!("Warning: {error}");
         }
+    }
+
+    fn send(
+        &self,
+        config: &Config,
+        job: &Job,
+        cancel: &CancelToken,
+        progress: &mut dyn FnMut(Step),
+    ) -> Result<Sent, google::Error> {
+        self.1.send(config, job, cancel, progress)
     }
 }

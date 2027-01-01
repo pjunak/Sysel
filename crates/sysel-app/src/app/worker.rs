@@ -1,7 +1,7 @@
 //! The thread that waits for the next backup and runs it.
 //!
-//! It is the only place where backups start, so there is never more than one at a
-//! time. The tray and the window only leave requests for it.
+//! It is the only place where backups start and where they go to Google Drive, so
+//! only one thing happens at a time. The tray and the window only leave requests for it.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -17,8 +17,9 @@ use sysel_core::history::{History, Record, RunResult};
 use sysel_core::source::default_ssh;
 use sysel_core::{CancelToken, Config, Error, Outcome, Progress, Report, Result, Run};
 
-use super::plan::{Ending, Memory, Plan};
-use super::status::{Status, Step, Working, last_good, sentence};
+use super::google::{self, Sent};
+use super::plan::{Ending, Memory, Plan, TransferEnd};
+use super::status::{Status, Step, TransferState, Working, kept_here, last_good, sentence};
 
 /// How often to look at the clock. Waiting for the exact time would not work, as
 /// the computer may sleep, and its clock or the settings may change.
@@ -35,6 +36,14 @@ pub trait Desktop: Send + Sync + 'static {
     fn show(&self, status: &Status);
     /// Tells the user how a backup ended.
     fn notify(&self, notice: &Notice);
+    /// Brings a backup up to date on Google Drive.
+    fn send(
+        &self,
+        config: &Config,
+        job: &Job,
+        cancel: &CancelToken,
+        progress: &mut dyn FnMut(Step),
+    ) -> std::result::Result<Sent, google::Error>;
 }
 
 /// A message about a finished backup.
@@ -48,28 +57,40 @@ pub struct Notice {
 
 /// Settings and data of the app: `config.toml`, `history.jsonl` and `state.json`.
 #[derive(Clone, Debug)]
-pub struct Files(PathBuf);
+pub struct Files {
+    folder: PathBuf,
+    /// Where backups wait that are kept only on Google Drive.
+    pub waiting: PathBuf,
+}
 
 impl Files {
     pub fn in_folder(folder: PathBuf) -> Self {
-        Self(folder)
+        Self {
+            waiting: folder.join("waiting"),
+            folder,
+        }
     }
 
     pub fn config(&self) -> PathBuf {
-        self.0.join("config.toml")
+        self.folder.join("config.toml")
     }
 
     pub fn history(&self) -> PathBuf {
-        self.0.join("history.jsonl")
+        self.folder.join("history.jsonl")
     }
 
     /// The SSH key that Sysel can make for itself.
     pub fn ssh_key(&self) -> PathBuf {
-        self.0.join("ssh_key")
+        self.folder.join("ssh_key")
+    }
+
+    /// Remembers an upload to Google Drive that was interrupted.
+    pub fn upload(&self) -> PathBuf {
+        self.folder.join("upload.json")
     }
 
     fn memory(&self) -> PathBuf {
-        self.0.join("state.json")
+        self.folder.join("state.json")
     }
 
     /// Reads the settings. There are none before the first start.
@@ -97,6 +118,8 @@ struct State {
     memory: Memory,
     /// Backups that the user has started by hand.
     requests: Vec<Id>,
+    /// Backups to upload at once, because the user has started them or their upload.
+    hurry: Vec<Id>,
     working: Option<(Working, CancelToken)>,
     /// A backup was chosen, but is not `working` yet.
     starting: bool,
@@ -108,6 +131,14 @@ struct State {
     /// Set together with `changed`, so that no request is missed.
     wake: bool,
     quit: bool,
+}
+
+/// What to do next.
+enum Work {
+    BackUp(Job),
+    /// Bring the newest backup to Google Drive. That is the archive, as the history
+    /// calls it.
+    Send(Job, PathBuf),
 }
 
 /// What is on disk, read again only after a change.
@@ -131,6 +162,7 @@ impl Worker {
             state: Mutex::new(State {
                 memory,
                 requests: Vec::new(),
+                hurry: Vec::new(),
                 working: None,
                 starting: false,
                 held: false,
@@ -171,6 +203,35 @@ impl Worker {
         });
     }
 
+    /// Does again what went wrong last: the upload, or else the backup.
+    pub fn try_again(&self, job: Id) {
+        let status = self.status();
+        let mut transfers = status.transfers.iter();
+        if transfers.any(|transfer| transfer.job == job && transfer.state == TransferState::Failed)
+        {
+            self.send_now(job);
+        } else {
+            self.run_now([job]);
+        }
+    }
+
+    /// Uploads the newest backup of `job` as soon as possible, unless it is there.
+    pub fn send_now(&self, job: Id) {
+        self.request(|state| {
+            state.memory.transfer_again(Some(&job));
+            if !state.hurry.contains(&job) {
+                state.hurry.push(job);
+            }
+        });
+        self.save_memory();
+    }
+
+    /// Tries again what did not work without Google's permission.
+    pub fn signed_in(&self) {
+        self.request(|state| state.memory.transfer_again(None));
+        self.save_memory();
+    }
+
     /// Starts all backups.
     pub fn run_all(&self) -> Result<()> {
         let config = self.0.files.load_config()?;
@@ -182,6 +243,7 @@ impl Worker {
     pub fn stop(&self) {
         self.request(|state| {
             state.requests.clear();
+            state.hurry.clear();
             if let Some((_, cancel)) = &state.working {
                 cancel.cancel();
             }
@@ -288,8 +350,11 @@ impl Worker {
             let settled = started.elapsed() >= settle;
             match data.refresh(&self.0.files) {
                 Ok(()) => {
-                    if let Some(job) = self.choose(&data, settled) {
-                        self.run(&data, &job);
+                    if let Some(work) = self.choose(&data, settled) {
+                        match work {
+                            Work::BackUp(job) => self.run(&data, &job),
+                            Work::Send(job, archive) => self.send(&data, &job, &archive),
+                        }
                         continue;
                     }
                 }
@@ -317,8 +382,8 @@ impl Worker {
         }
     }
 
-    /// Picks the backup to run now, and shows the state if there is none.
-    fn choose(&self, data: &Data, settled: bool) -> Option<Job> {
+    /// Picks what to do now, and shows the state if there is nothing.
+    fn choose(&self, data: &Data, settled: bool) -> Option<Work> {
         let (now, zone) = (Timestamp::now(), TimeZone::system());
         let plan = data.plan(now, &zone);
         let mut state = self.lock();
@@ -331,15 +396,25 @@ impl Worker {
         while chosen.is_none() && !stopped && !state.requests.is_empty() {
             let id = state.requests.remove(0);
             chosen = data.config.jobs.iter().find(|job| job.id == id).cloned();
+            if chosen.is_some() && !state.hurry.contains(&id) {
+                state.hurry.push(id);
+            }
         }
+        let mut chosen = chosen.map(Work::BackUp);
         let mut waiting = None;
-        if chosen.is_none() && settled && !state.memory.paused && !stopped {
+        let may_start = settled && !state.memory.paused && !stopped;
+        let is_disturbing =
+            may_start && data.config.app.wait_for_full_screen && self.0.desktop.is_full_screen();
+        if chosen.is_none() && may_start {
             let due = state.memory.due(&plan).cloned();
-            if data.config.app.wait_for_full_screen && self.0.desktop.is_full_screen() {
+            if is_disturbing {
                 waiting = due;
             } else {
-                chosen = due;
+                chosen = due.map(Work::BackUp);
             }
+        }
+        if chosen.is_none() && !stopped {
+            chosen = state.next_transfer(&plan, may_start && !is_disturbing);
         }
         state.starting = chosen.is_some();
         let status = Status::new(&plan, &state.memory, None, waiting.as_ref());
@@ -363,22 +438,12 @@ impl Worker {
             if state.quit {
                 return;
             }
-            let working = Working {
-                job: job.id.clone(),
-                name: job.name.clone(),
-                step: Step::default(),
-            };
-            state.working = Some((working, cancel.clone()));
+            state.begin(job, false, &cancel);
         }
         self.show_progress(data);
 
         let mut read_bytes = 0;
-        let mut report = Step::sender(|step| {
-            if let Some((working, _)) = &mut self.lock().working {
-                working.step = step;
-            }
-            self.show_progress(data);
-        });
+        let mut report = Step::sender(|step| self.show_step(data, step));
         let ssh = default_ssh();
         let run = Run {
             config: &data.config,
@@ -438,7 +503,7 @@ impl Worker {
             Ok(outcome) if app.notify_success => Notice {
                 job: job.id.clone(),
                 title: format!("{} is backed up", job.name),
-                text: success_text(&outcome.report),
+                text: success_text(&outcome.report, job),
                 failed: false,
             },
             Err(error) if app.notify_failure && !again && !matches!(error, Error::Cancelled) => {
@@ -457,6 +522,64 @@ impl Worker {
             _ => return,
         };
         self.0.desktop.notify(&notice);
+    }
+
+    /// Uploads the newest backup of `job`, which the history calls `archive`.
+    fn send(&self, data: &Data, job: &Job, archive: &Path) {
+        let cancel = CancelToken::new();
+        {
+            let mut state = self.lock();
+            state.starting = false;
+            if state.quit {
+                return;
+            }
+            state.begin(job, true, &cancel);
+        }
+        self.show_progress(data);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let mut report = |step| self.show_step(data, step);
+            self.0.desktop.send(&data.config, job, &cancel, &mut report)
+        }))
+        .unwrap_or_else(|_| {
+            let mistake = "Sysel made an internal mistake";
+            Err(Error::Source(mistake.into()).into())
+        });
+
+        let mut state = self.lock();
+        state.working = None;
+        let end = match &result {
+            Ok(sent) => TransferEnd::Done {
+                cleanup_error: sent.cleanup_error.as_ref().map(ToString::to_string),
+            },
+            // It goes on after the next start.
+            Err(error) if error.is_stop() && state.quit => return,
+            Err(error) if error.is_stop() => TransferEnd::Stopped,
+            Err(error) => TransferEnd::Failed {
+                reason: error.to_string(),
+                at: error.is_temporary().then(Timestamp::now),
+            },
+        };
+        let is_news = state.memory.transferred(&job.id, archive, end);
+        drop(state);
+        self.save_memory();
+        if let Err(error) = result
+            && is_news
+            && data.config.app.notify_failure
+        {
+            self.0.desktop.notify(&Notice {
+                job: job.id.clone(),
+                title: format!("{} is not on Google Drive", job.name),
+                text: format!("{} {}", sentence(&error.to_string()), kept_here(job)),
+                failed: true,
+            });
+        }
+    }
+
+    fn show_step(&self, data: &Data, step: Step) {
+        if let Some((working, _)) = &mut self.lock().working {
+            working.step = step;
+        }
+        self.show_progress(data);
     }
 
     fn show_progress(&self, data: &Data) {
@@ -481,22 +604,53 @@ impl Worker {
 }
 
 impl State {
+    fn begin(&mut self, job: &Job, sending: bool, cancel: &CancelToken) {
+        let working = Working {
+            job: job.id.clone(),
+            name: job.name.clone(),
+            sending,
+            step: Step::default(),
+        };
+        self.working = Some((working, cancel.clone()));
+    }
+
+    /// The next upload. Without `all`, only one that the user has asked for.
+    fn next_transfer(&mut self, plan: &Plan<'_>, all: bool) -> Option<Work> {
+        let hurry = std::mem::take(&mut self.hurry);
+        let memory = &self.memory;
+        let mut due = plan.config.jobs.iter().filter(|job| {
+            let next = memory.next_transfer(plan, job);
+            (all || hurry.contains(&job.id)) && next.is_some_and(|next| next <= plan.now)
+        });
+        let job = due.next()?;
+        // The others that are in a hurry are still due after this one.
+        self.hurry = due.map(|job| job.id.clone()).collect();
+        self.hurry.retain(|id| hurry.contains(id));
+        let (archive, _) = memory.transfer(plan, job)?;
+        Some(Work::Send(job.clone(), archive.to_owned()))
+    }
+
     fn is_busy(&self) -> bool {
         self.working.is_some()
             || self.starting
             || self.held
             || self.tasks > 0
             || !self.requests.is_empty()
+            || !self.hurry.is_empty()
     }
 }
 
 /// What a message about a good backup says, including what is missing from it.
-fn success_text(report: &Report) -> String {
+fn success_text(report: &Report, job: &Job) -> String {
     let saved = format!("{} files, saved and checked.", report.files);
-    match report.skipped_total {
+    let text = match report.skipped_total {
         0 => saved,
         1 => format!("{saved} 1 more could not be read."),
         missing => format!("{saved} {missing} more could not be read."),
+    };
+    match job.google_drive {
+        Some(_) => format!("{text} The upload to Google Drive is next."),
+        None => text,
     }
 }
 
@@ -557,6 +711,14 @@ mod tests {
         full_screen: Arc<AtomicBool>,
         shown: Sender<Status>,
         notices: Sender<Notice>,
+        google: Arc<Mutex<MadeUp>>,
+    }
+
+    /// What Google answers, one after another, and how often it was asked.
+    #[derive(Default)]
+    struct MadeUp {
+        errors: Vec<google::Error>,
+        sent: usize,
     }
 
     impl Desktop for Fake {
@@ -571,6 +733,19 @@ mod tests {
         fn notify(&self, notice: &Notice) {
             let _ = self.notices.send(notice.clone());
         }
+
+        fn send(
+            &self,
+            _: &Config,
+            _: &Job,
+            _: &CancelToken,
+            progress: &mut dyn FnMut(Step),
+        ) -> std::result::Result<Sent, google::Error> {
+            progress(Step::Uploading { bytes: 1, total: 2 });
+            let mut google = self.google.lock().unwrap();
+            google.sent += 1;
+            google.errors.pop().map_or(Ok(Sent::default()), Err)
+        }
     }
 
     struct Fixture {
@@ -580,6 +755,7 @@ mod tests {
         full_screen: Arc<AtomicBool>,
         shown: Receiver<Status>,
         notices: Receiver<Notice>,
+        google: Arc<Mutex<MadeUp>>,
     }
 
     impl Fixture {
@@ -606,7 +782,9 @@ mod tests {
                 full_screen: Arc::clone(&full_screen),
                 shown: shown_to,
                 notices: notices_to,
+                google: Arc::default(),
             };
+            let google = Arc::clone(&desktop.google);
             let worker = Worker::new(Files::in_folder(folder.path().to_owned()), desktop);
             Self {
                 folder,
@@ -615,7 +793,20 @@ mod tests {
                 full_screen,
                 shown,
                 notices,
+                google,
             }
+        }
+
+        /// Encrypts the backup, so that it can go to Google Drive, and sends it there.
+        fn with_google_drive(self) -> Self {
+            let path = self.folder.path().join("config.toml");
+            let mut config = Config::load(&path).unwrap();
+            let key = sysel_core::crypto::RecoveryKey::generate();
+            config.public_key = Some(key.public_key());
+            config.jobs[0].encrypt = true;
+            config.jobs[0].google_drive = Some(sysel_core::config::GoogleDrive::Copy);
+            config.save(&path).unwrap();
+            self
         }
 
         /// Makes a run due since yesterday.
@@ -711,6 +902,81 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_backup_goes_to_google_drive_once() {
+        let fixture = Fixture::new("files", "00:00").with_google_drive();
+        let fixture = fixture.missed_a_run().start();
+        fixture.wait_for(|status| status.title == "Uploading Documents to Google Drive");
+        let status = fixture.wait_for(rests);
+        assert_eq!(status.mood, Mood::Asleep, "{status:?}");
+        assert_eq!(status.transfers[0].state, TransferState::Done);
+        fixture.worker.send_now("docs".parse().unwrap());
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(fixture.google.lock().unwrap().sent, 1);
+        assert_eq!(fixture.records().len(), 1);
+    }
+
+    #[test]
+    fn a_failed_upload_is_repeated_without_another_backup() {
+        let fixture = Fixture::new("files", "00:00").with_google_drive();
+        let expired = || google::Error::Expired;
+        fixture.google.lock().unwrap().errors = vec![expired(), expired()];
+        let fixture = fixture.missed_a_run().start();
+        let status = fixture.wait_for(|status| status.mood == Mood::Problem);
+        assert_eq!(status.title, "Documents is not on Google Drive");
+        let notice = fixture
+            .notices
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+        assert!(
+            notice.failed && notice.text.contains("Sign in again"),
+            "{notice:?}"
+        );
+
+        fixture.worker.try_again("docs".parse().unwrap());
+        fixture.wait_for(|status| status.mood == Mood::Working);
+        fixture.wait_for(|status| status.mood == Mood::Problem);
+        fixture.worker.signed_in();
+        fixture.wait_for(|status| status.mood == Mood::Asleep);
+        assert_eq!(fixture.google.lock().unwrap().sent, 3);
+        assert_eq!(fixture.records().len(), 1);
+    }
+
+    #[test]
+    fn an_upload_waits_for_a_pause_unless_the_user_started_it() {
+        let fixture = Fixture::new("files", "00:00").with_google_drive();
+        fixture.worker.pause(true);
+        let fixture = fixture.start();
+        fixture.wait_for(|status| status.paused);
+        // As if the command line had made the backup.
+        let config = Config::load(&fixture.folder.path().join("config.toml")).unwrap();
+        let run = Run {
+            config: &config,
+            job: &config.jobs[0],
+            ssh: Path::new("ssh"),
+            cancel: &CancelToken::new(),
+        };
+        let started = Timestamp::now();
+        let result = run.backup(started, &mut |_| {});
+        let history = History::at(&fixture.folder.path().join("history.jsonl"));
+        let record = Record {
+            job: config.jobs[0].id.clone(),
+            started,
+            finished: started,
+            result: RunResult::from(&result),
+        };
+        history.add(&record).unwrap();
+        fixture.worker.refresh();
+        fixture.wait_for(|status| !status.transfers.is_empty());
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(fixture.google.lock().unwrap().sent, 0);
+        fixture.worker.send_now(config.jobs[0].id.clone());
+        fixture.wait_for(|status| {
+            let mut transfers = status.transfers.iter();
+            transfers.any(|transfer| transfer.state == TransferState::Done)
+        });
+    }
+
+    #[test]
     fn an_update_and_a_backup_never_overlap() {
         let fixture = Fixture::new("files", "00:00").missed_a_run();
         let hold = fixture.worker.hold().unwrap();
@@ -748,9 +1014,12 @@ mod tests {
             files: 10,
             ..Report::default()
         };
-        assert_eq!(success_text(&report), "10 files, saved and checked.");
+        let fixture = Fixture::new("files", "00:00");
+        let config = Config::load(&fixture.folder.path().join("config.toml")).unwrap();
+        let job = &config.jobs[0];
+        assert_eq!(success_text(&report, job), "10 files, saved and checked.");
         report.skipped_total = 5;
-        assert!(success_text(&report).ends_with("5 more could not be read."));
+        assert!(success_text(&report, job).ends_with("5 more could not be read."));
     }
 
     #[test]

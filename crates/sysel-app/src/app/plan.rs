@@ -5,19 +5,27 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use sysel_core::config::{Id, Job};
-use sysel_core::history::Record;
+use sysel_core::history::{Record, RunResult};
 use sysel_core::{Config, Result, replace_file};
 
 /// How long to wait after each failure that may go away by itself. After the
 /// last one, the backup waits for its next set time.
 const RETRY_AFTER: [SignedDuration; 2] =
     [SignedDuration::from_mins(5), SignedDuration::from_mins(30)];
+
+/// How long to wait after each failed upload. The last one applies from then on. An
+/// upload disturbs nobody and goes on where it stopped, so this never gives up.
+const SEND_AGAIN_AFTER: [SignedDuration; 3] = [
+    SignedDuration::from_mins(5),
+    SignedDuration::from_mins(30),
+    SignedDuration::from_hours(6),
+];
 
 /// A skipped run is at most a day ahead, and a day can have 25 hours.
 const LONGEST_SKIP: SignedDuration = SignedDuration::from_hours(25);
@@ -39,6 +47,36 @@ pub struct Memory {
     retries: BTreeMap<Id, Retry>,
     /// How much data the last good run read, to estimate the next one.
     read_bytes: BTreeMap<Id, u64>,
+    /// What became of the newest backup on its way to Google Drive.
+    transfers: BTreeMap<Id, Transfer>,
+}
+
+/// An upload to Google Drive that has ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Transfer {
+    /// The backup, as the history calls it.
+    pub archive: PathBuf,
+    #[serde(flatten)]
+    pub result: TransferResult,
+}
+
+/// How an upload ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "lowercase")]
+pub enum TransferResult {
+    /// It is there, undamaged.
+    Done {
+        /// Why older copies could not be deleted there.
+        cleanup_error: Option<String>,
+    },
+    /// The user stopped it.
+    Stopped,
+    Failed {
+        reason: String,
+        failures: usize,
+        /// When to try again. Missing if the user has to do something first.
+        again: Option<Timestamp>,
+    },
 }
 
 /// A failed run that will be repeated.
@@ -57,6 +95,20 @@ pub enum Ending {
     TryAgain,
     /// It failed, or was stopped, and repeating it would not help.
     GiveUp,
+}
+
+/// How an upload ended, as far as planning is concerned.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TransferEnd {
+    Done {
+        cleanup_error: Option<String>,
+    },
+    Stopped,
+    Failed {
+        reason: String,
+        /// When that was, if the same may work later.
+        at: Option<Timestamp>,
+    },
 }
 
 impl Memory {
@@ -87,6 +139,12 @@ impl Memory {
         self.retries
             .retain(|id, retry| known(id) && retry.at <= now + RETRY_AFTER[1]);
         self.read_bytes.retain(|id, _| known(id));
+        self.transfers.retain(|id, transfer| {
+            if let TransferResult::Failed { again, .. } = &mut transfer.result {
+                *again = again.map(|again| again.min(now + SEND_AGAIN_AFTER[2]));
+            }
+            known(id)
+        });
         for job in jobs {
             let added = self.added.entry(job.id.clone()).or_insert(now);
             *added = now.min(*added);
@@ -153,6 +211,76 @@ impl Memory {
                 true
             }
         }
+    }
+
+    /// The newest backup of `job` that belongs on Google Drive, and what became of it.
+    pub fn transfer<'a>(
+        &'a self,
+        plan: &Plan<'a>,
+        job: &Job,
+    ) -> Option<(&'a Path, Option<&'a TransferResult>)> {
+        job.google_drive?;
+        let archive = plan.records.iter().rev().find_map(|record| {
+            let RunResult::Done { archive, .. } = &record.result else {
+                return None;
+            };
+            (record.job == job.id).then_some(archive)
+        })?;
+        // After a change of the settings, the next backup is the first to go there.
+        let encrypted = archive.extension().is_some_and(|kind| kind == "age");
+        if !encrypted || archive.parent() != Some(&job.destination) {
+            return None;
+        }
+        let transfer = self.transfers.get(&job.id);
+        let result = transfer
+            .filter(|transfer| transfer.archive == *archive)
+            .map(|transfer| &transfer.result);
+        Some((archive, result))
+    }
+
+    /// When the newest backup of `job` should go to Google Drive, unless it is there.
+    pub fn next_transfer(&self, plan: &Plan<'_>, job: &Job) -> Option<Timestamp> {
+        match self.transfer(plan, job)?.1 {
+            None => Some(plan.now),
+            Some(TransferResult::Failed { again, .. }) => *again,
+            Some(_) => None,
+        }
+    }
+
+    /// Notes the end of an upload. Returns whether the user should hear about it.
+    pub fn transferred(&mut self, job: &Id, archive: &Path, end: TransferEnd) -> bool {
+        let before = self.transfers.get(job).filter(|old| old.archive == archive);
+        let failures = match before.map(|before| &before.result) {
+            Some(TransferResult::Failed { failures, .. }) => failures + 1,
+            _ => 1,
+        };
+        let (result, is_news) = match end {
+            TransferEnd::Done { cleanup_error } => (TransferResult::Done { cleanup_error }, false),
+            TransferEnd::Stopped => (TransferResult::Stopped, false),
+            TransferEnd::Failed { reason, at } => {
+                let wait = SEND_AGAIN_AFTER[failures.min(SEND_AGAIN_AFTER.len()) - 1];
+                let result = TransferResult::Failed {
+                    reason,
+                    failures,
+                    again: at.map(|at| at + wait),
+                };
+                (result, at.is_none() || failures == SEND_AGAIN_AFTER.len())
+            }
+        };
+        let transfer = Transfer {
+            archive: archive.to_owned(),
+            result,
+        };
+        self.transfers.insert(job.clone(), transfer);
+        is_news
+    }
+
+    /// Makes uploads that did not work due again: those of `job`, or all.
+    pub fn transfer_again(&mut self, job: Option<&Id>) {
+        self.transfers.retain(|id, transfer| {
+            matches!(transfer.result, TransferResult::Done { .. })
+                || job.is_some_and(|job| job != id)
+        });
     }
 
     /// Whether the last run of `job` failed and will be repeated.
@@ -344,7 +472,7 @@ mod tests {
             job: day.config.jobs[0].id.clone(),
             started: at(wrong),
             finished: at(wrong),
-            result: sysel_core::history::RunResult::Stopped,
+            result: RunResult::Stopped,
         };
 
         let now = at("2026-12-30T10:00:00");
@@ -367,6 +495,88 @@ mod tests {
         assert_eq!(day.memory, Memory::default());
     }
 
+    /// A day on which a backup was made that belongs on Google Drive.
+    fn day_with_a_backup(archive: &str) -> (Day, Vec<Record>) {
+        let mut day = Day::new();
+        day.config.jobs[0].google_drive = Some(sysel_core::config::GoogleDrive::Copy);
+        let record = Record {
+            job: day.config.jobs[0].id.clone(),
+            started: at("2026-12-29T20:00:00"),
+            finished: at("2026-12-29T20:03:00"),
+            result: RunResult::Done {
+                archive: archive.into(),
+                size: 1,
+                files: 1,
+                databases: 0,
+                skipped: 0,
+                skipped_files: Vec::new(),
+                warnings: Vec::new(),
+                cleanup_error: None,
+            },
+        };
+        (day, vec![record])
+    }
+
+    #[test]
+    fn an_upload_is_tried_until_it_works_and_then_never_again() {
+        let archive = "C:/Backups/apps_1.tar.zst.age";
+        let (mut day, records) = day_with_a_backup(archive);
+        let id = day.config.jobs[0].id.clone();
+        let next = |day: &Day, now: &str| {
+            let plan = Plan {
+                config: &day.config,
+                records: &records,
+                now: at(now),
+                zone: &TimeZone::UTC,
+            };
+            day.memory.next_transfer(&plan, &day.config.jobs[0])
+        };
+        let fail = |day: &mut Day, now: &str| {
+            let end = TransferEnd::Failed {
+                reason: "no answer".into(),
+                at: Some(at(now)),
+            };
+            day.memory.transferred(&id, Path::new(archive), end)
+        };
+        let start = "2026-12-29T20:03:00";
+        assert_eq!(next(&day, start), Some(at(start)));
+        assert!(!fail(&mut day, start));
+        assert_eq!(next(&day, start), Some(at("2026-12-29T20:08:00")));
+        assert!(!fail(&mut day, start));
+        // The user hears about it once, but Sysel goes on.
+        assert!(fail(&mut day, start));
+        assert!(!fail(&mut day, start));
+        assert_eq!(next(&day, start), Some(at("2026-12-30T02:03:00")));
+
+        day.memory.transfer_again(None);
+        assert_eq!(next(&day, start), Some(at(start)));
+        let done = TransferEnd::Done {
+            cleanup_error: None,
+        };
+        day.memory.transferred(&id, Path::new(archive), done);
+        day.memory.transfer_again(Some(&id));
+        assert_eq!(next(&day, "2027-01-05T20:03:00"), None);
+    }
+
+    #[test]
+    fn only_encrypted_backups_in_the_present_folder_are_sent() {
+        for (archive, expected) in [
+            ("C:/Backups/apps_1.tar.zst.age", true),
+            ("C:/Backups/apps_1.tar.zst", false),
+            ("D:/Old/apps_1.tar.zst.age", false),
+        ] {
+            let (day, records) = day_with_a_backup(archive);
+            let plan = Plan {
+                config: &day.config,
+                records: &records,
+                now: at("2026-12-29T20:03:00"),
+                zone: &TimeZone::UTC,
+            };
+            let next = day.memory.next_transfer(&plan, &day.config.jobs[0]);
+            assert_eq!(next.is_some(), expected, "{archive}");
+        }
+    }
+
     #[test]
     fn everything_is_remembered_after_a_restart() {
         let folder = tempfile::tempdir().unwrap();
@@ -375,6 +585,12 @@ mod tests {
         let mut day = Day::new();
         day.finish("2026-12-29T20:00:00", Ending::TryAgain);
         day.memory.paused = true;
+        let failed = TransferEnd::Failed {
+            reason: "no answer".into(),
+            at: Some(at("2026-12-29T20:00:00")),
+        };
+        let id = day.config.jobs[0].id.clone();
+        day.memory.transferred(&id, Path::new("a"), failed);
         day.memory.save(&path).unwrap();
         assert_eq!(Memory::load(&path), day.memory);
         fs::write(&path, "{ damaged").unwrap();

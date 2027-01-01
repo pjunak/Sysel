@@ -1,6 +1,8 @@
 //! What only Windows can answer or do.
 
+use std::io;
 use std::path::Path;
+use std::process::Command;
 
 use tauri_winrt_notification::Toast;
 use windows_registry::CURRENT_USER;
@@ -73,6 +75,15 @@ pub fn register_name() -> Result<()> {
     CURRENT_USER
         .create(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))?
         .set_string("DisplayName", "Sysel")
+}
+
+/// Opens a page in the user's own browser.
+pub fn open_page(address: &str) -> io::Result<()> {
+    // Explorer and the command line both have their own ideas about `&` and `,`.
+    Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", address])
+        .spawn()
+        .map(drop)
 }
 
 /// Shows a message that is not about a backup.

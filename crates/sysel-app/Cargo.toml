@@ -16,20 +16,26 @@ path = "src/main.rs"
 # Everything is for Windows only. Elsewhere, the crate is an empty program, so
 # that the checks of the whole workspace still run on Linux.
 [target.'cfg(windows)'.dependencies]
+base64.workspace = true
+getrandom.workspace = true
+hex.workspace = true
 jiff.workspace = true
+keyring-core.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sysel-core.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 tauri-plugin-single-instance.workspace = true
 tauri-plugin-updater.workspace = true
 tauri-winrt-notification.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+windows-native-keyring-store.workspace = true
 windows-registry.workspace = true
 windows-sys = { workspace = true, features = ["Win32_UI_Shell"] }
-
-[target.'cfg(windows)'.dev-dependencies]
-tempfile.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 tauri-build.workspace = true
