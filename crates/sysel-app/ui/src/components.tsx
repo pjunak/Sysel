@@ -10,6 +10,8 @@ import {
   useState,
 } from 'react';
 
+// Inside the code it would be a `data:` address, which the window does not allow.
+import icon from '../../icons/app.svg?no-inline';
 import {
   type Note,
   type Retention,
@@ -22,23 +24,7 @@ import { count, size, step as stepText } from './format.ts';
 import { useAction } from './hooks.ts';
 
 export function Logo() {
-  return (
-    <svg
-      width="28"
-      height="28"
-      viewBox="0 0 28 28"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      <path d="M4 17a10 8 0 0 1 20 0c0 4-4 6-10 6S4 21 4 17Z" />
-      <circle cx="8" cy="8.5" r="3" />
-      <path d="M9 17q1.5 1.5 3 0" />
-      <path d="M24 17c2-4 0-8-3-9" />
-    </svg>
-  );
+  return <img src={icon} width="32" height="32" alt="" />;
 }
 
 export function Page(props: {

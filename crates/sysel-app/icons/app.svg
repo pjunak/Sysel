@@ -1,1 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#1C567D"/><g transform="translate(2 1.5)" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><path d="M4 17a10 8 0 0 1 20 0c0 4-4 6-10 6S4 21 4 17Z"/><circle cx="8" cy="8.5" r="3"/><path d="M9 17q1.5 1.5 3 0"/><path d="M24 17c2-4 0-8-3-9"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#1C567D"/>
+  <!-- ears, small as those of a real sysel -->
+  <ellipse cx="38" cy="33" rx="9.5" ry="10.5" fill="#A87B48"/>
+  <ellipse cx="90" cy="33" rx="9.5" ry="10.5" fill="#A87B48"/>
+  <!-- head, wide where the cheeks are full -->
+  <path d="M64 16C45 16 33 27 31 44C29 54 11 60 11 83C11 105 32 114 64 114C96 114 117 105 117 83C117 60 99 54 97 44C95 27 83 16 64 16Z" fill="#CD9F63"/>
+  <path d="M64 16C56 16 48 18.5 42.5 23C50 27 56 40 64 40C72 40 78 27 85.5 23C80 18.5 72 16 64 16Z" fill="#A87B48"/>
+  <ellipse cx="34" cy="85" rx="21" ry="21.5" fill="#F5E3C2"/>
+  <ellipse cx="94" cy="85" rx="21" ry="21.5" fill="#F5E3C2"/>
+  <ellipse cx="64" cy="82" rx="18" ry="20" fill="#F5E3C2"/>
+  <path d="M50 75q5 10 2 22M78 75q-5 10-2 22" fill="none" stroke="#CD9F63" stroke-width="3.5" stroke-linecap="round"/>
+  <!-- eyes -->
+  <circle cx="45" cy="52" r="11.5" fill="#F5E3C2"/>
+  <circle cx="83" cy="52" r="11.5" fill="#F5E3C2"/>
+  <circle cx="45" cy="52.5" r="8.5" fill="#1B2A33"/>
+  <circle cx="83" cy="52.5" r="8.5" fill="#1B2A33"/>
+  <circle cx="48" cy="49" r="3" fill="#fff"/>
+  <circle cx="86" cy="49" r="3" fill="#fff"/>
+  <!-- nose, mouth and teeth -->
+  <path d="M57 67q7-4 14 0q-1.5 7.5-7 8.5q-5.5-1-7-8.5Z" fill="#6E4A28"/>
+  <path d="M58.5 84.5h11v8.5q0 2.5-2.5 2.5h-6q-2.5 0-2.5-2.5Z" fill="#fff" stroke="#6E4A28" stroke-width="2"/>
+  <path d="M64 85v10" stroke="#6E4A28" stroke-width="2"/>
+  <path d="M64 75v6M54 82q5 4 10-1q5 5 10 1" fill="none" stroke="#6E4A28" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
