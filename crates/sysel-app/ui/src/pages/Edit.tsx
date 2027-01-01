@@ -4,6 +4,7 @@ import { type Job, type Report, type Source, type Step, api } from '../api.ts';
 import {
   Button,
   Check,
+  EncryptCheck,
   Field,
   FolderField,
   Notes,
@@ -82,6 +83,16 @@ export function Edit({ id }: { id: string | undefined }) {
     >
       <a href="#backups">Back to all backups</a>
       <Page title={saved ? `Edit ${saved.name}` : 'Add a backup'}>
+        <fieldset>
+          <legend>Encryption</legend>
+          <EncryptCheck checked={job.encrypt} onChange={(encrypt) => change({ encrypt })} />
+          {needsPassword && (
+            <>
+              <PasswordAdvice />
+              <NewPasswordFields value={password} onChange={setPassword} />
+            </>
+          )}
+        </fieldset>
         <Field label="Name">
           <input
             type="text"
@@ -111,18 +122,6 @@ export function Edit({ id }: { id: string | undefined }) {
             placeholder="E:\Backups\Documents"
             onChange={(destination) => change({ destination })}
           />
-          <Check
-            label="Encrypt with my password"
-            hint="Turn this off only if you want to open the files directly and nothing in them is private."
-            checked={job.encrypt}
-            onChange={(encrypt) => change({ encrypt })}
-          />
-          {needsPassword && (
-            <>
-              <PasswordAdvice />
-              <NewPasswordFields value={password} onChange={setPassword} />
-            </>
-          )}
         </fieldset>
         <Rules job={job} onChange={change} />
         <Problem text={error} />

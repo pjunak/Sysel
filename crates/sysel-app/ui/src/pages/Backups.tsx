@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import { type Job, type Sizes, api } from '../api.ts';
-import { Button, Page, Problem, SizeTable } from '../components.tsx';
+import { Button, NotEncrypted, Page, Problem, SizeTable } from '../components.tsx';
 import { origin } from '../format.ts';
 import { useAction, useApp } from '../hooks.ts';
 
@@ -43,10 +43,12 @@ function JobPanel({ job }: { job: Job }) {
     <section className="panel stack" aria-label={job.name}>
       <div className="row apart">
         <div className="grow">
-          <h2>{job.name}</h2>
+          <h2>
+            {job.name} {!job.encrypt && <NotEncrypted />}
+          </h2>
           <p className="muted path">
-            From {origin(job, settings.config)}. Saved to {job.destination}.{' '}
-            {job.encrypt ? 'Encrypted.' : 'Not encrypted.'}
+            From {origin(job, settings.config)}. Saved to {job.destination}.
+            {job.encrypt && ' Encrypted.'}
           </p>
         </div>
         <Button onClick={() => (location.hash = `edit/${job.id}`)}>Edit</Button>

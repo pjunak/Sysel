@@ -1,5 +1,5 @@
 import { type Copy, type Job, type RunRecord, api } from '../api.ts';
-import { Bar, Button, Page, Problem, Section } from '../components.tsx';
+import { Bar, Button, NotEncrypted, Page, Problem, Section } from '../components.tsx';
 import { count, dayAndTime, disks, lastDays, origin, size } from '../format.ts';
 import { useAction, useApp, useLoad } from '../hooks.ts';
 import { OtherArchive } from '../parts/Archive.tsx';
@@ -111,11 +111,15 @@ function JobRow(props: {
 }) {
   const { config } = useApp().settings;
   const { job, last, copies } = props;
+  // Turning encryption on does not change what was saved before.
+  const readable = copies?.filter((copy) => !copy.encrypted).length ?? 0;
   return (
     <div className="stack">
       <div className="row">
         <div className="grow">
-          <div className="strong">{job.name}</div>
+          <div>
+            <span className="strong">{job.name}</span> {!job.encrypt && <NotEncrypted />}
+          </div>
           <div className="muted path">
             {origin(job, config)} to {job.destination}
           </div>
@@ -134,6 +138,13 @@ function JobRow(props: {
         </Button>
       </div>
       {copies && <Copies copies={copies} />}
+      {job.encrypt && readable > 0 && (
+        <p className="bad">
+          {count(readable, 'older copy is', 'older copies are')} not encrypted.{' '}
+          {readable === 1 ? 'It goes' : 'They go'} away with time, or delete{' '}
+          {readable === 1 ? 'it' : 'them'} in the folder yourself.
+        </p>
+      )}
     </div>
   );
 }

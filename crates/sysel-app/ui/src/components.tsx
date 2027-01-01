@@ -131,6 +131,31 @@ export function Check(props: {
   );
 }
 
+/** Whether a backup is encrypted. The same question wherever one is made or changed. */
+export function EncryptCheck(props: { checked: boolean; onChange: (encrypt: boolean) => void }) {
+  return (
+    <div className="panel stack">
+      <Check
+        label="Encrypt this backup"
+        hint="Only your password opens it."
+        checked={props.checked}
+        onChange={props.onChange}
+      />
+      {!props.checked && (
+        <p className="bad">
+          Without encryption, anyone who gets the files can read them, with every password and key
+          that is inside.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** Marks a backup that anyone can read. */
+export function NotEncrypted() {
+  return <span className="tag bad">Not encrypted</span>;
+}
+
 /** One of several choices, each with an explanation. */
 export function Choice(props: {
   name: string;

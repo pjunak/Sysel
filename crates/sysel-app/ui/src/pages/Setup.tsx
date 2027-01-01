@@ -5,6 +5,7 @@ import {
   Button,
   Check,
   Choice,
+  EncryptCheck,
   Field,
   FolderField,
   LinkButton,
@@ -41,7 +42,7 @@ export function Setup() {
     'what',
     ...(source.kind === 'server' ? (['connect'] as const) : []),
     'folders',
-    ...(needsPassword ? (['password'] as const) : []),
+    ...(encrypt && needsPassword ? (['password'] as const) : []),
     'ready',
   ];
   const move = (by: number) => {
@@ -106,6 +107,7 @@ export function Setup() {
               })
             }
           />
+          <EncryptCheck checked={encrypt} onChange={setEncrypt} />
           <div className="row apart">
             <LinkButton
               onClick={() =>
@@ -221,22 +223,13 @@ export function Setup() {
           className="stack wide"
           onSubmit={(event) => {
             event.preventDefault();
-            setEncrypt(true);
             next();
           }}
         >
           <Page title="Choose a password" intro={<Intro text={intro} />}>
-            <p className="muted">Your backups are encrypted, so that only you can open them.</p>
+            <p className="muted">It opens your encrypted backups, and nothing else does.</p>
             <PasswordAdvice />
             <NewPasswordFields value={password} onChange={setPassword} />
-            <LinkButton
-              onClick={() => {
-                setEncrypt(false);
-                next();
-              }}
-            >
-              Continue without encryption. Anyone who gets the files can read them
-            </LinkButton>
             <div className="row apart">
               {back}
               <Button
