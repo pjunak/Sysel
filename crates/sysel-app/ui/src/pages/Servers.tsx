@@ -62,14 +62,16 @@ function ServerRow({ server }: { server: Server }) {
       <div className="row">
         <div className="grow">
           <div className="strong path">{server.address}</div>
-          <div className="muted">
-            {server.key_file
-              ? 'Signs in with a key file. No password is stored.'
-              : 'Signs in with the SSH key of this PC. No password is stored.'}
+          <div className="muted path">
+            {server.key_file === undefined
+              ? 'Signs in with an SSH key that this PC uses already.'
+              : server.key_file === settings.sshKeyFile
+                ? 'Signs in with a key that only Sysel uses.'
+                : `Signs in with ${server.key_file}.`}
           </div>
         </div>
         <Button aria-expanded={open} onClick={() => setOpen(!open)}>
-          Test or change
+          Test or change the key
         </Button>
         {!used && <Button onClick={remove}>Remove</Button>}
       </div>

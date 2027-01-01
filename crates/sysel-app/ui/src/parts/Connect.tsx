@@ -1,9 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 import { type Connection, type Server, type SshKey, api } from '../api.ts';
 import { Button, Choice, Code, Field, Problem } from '../components.tsx';
 import { newId } from '../format.ts';
 import { useAction, useApp } from '../hooks.ts';
+
+/** With Sysel's own key, one that `ssh` finds itself, or one set in the file. */
+type SignIn = 'own' | 'pc' | 'other';
 
 /**
  * Connects to a server and saves it once that works. The user confirms an unknown
@@ -16,10 +19,21 @@ export function Connect(props: { server?: Server; onDone: (server: Server) => vo
   const { servers } = settings.config;
   const [address, setAddress] = useState(props.server?.address ?? '');
   const [port, setPort] = useState(props.server?.port?.toString() ?? '');
-  const [keyFile, setKeyFile] = useState(props.server?.key_file);
+  const saved = props.server?.key_file;
+  // For a new server, this is for the user to decide.
+  const [signIn, setSignIn] = useState<SignIn | undefined>(
+    props.server && (saved === undefined ? 'pc' : saved === settings.sshKeyFile ? 'own' : 'other'),
+  );
+  const keyFile = signIn === 'own' ? settings.sshKeyFile : signIn === 'other' ? saved : undefined;
+  // Several of these can be open at once.
+  const group = useId();
   const [ownKey, setOwnKey] = useState<SshKey>();
   const [connection, setConnection] = useState<Connection>();
   const { busy, error, run } = useAction();
+
+  useEffect(() => {
+    if (signIn === 'own') void run(async () => setOwnKey(await api.sshKey()));
+  }, [signIn, run]);
 
   const server = (): Server => {
     const known = props.server ?? servers.find((server) => server.address === address.trim());
@@ -47,10 +61,11 @@ export function Connect(props: { server?: Server; onDone: (server: Server) => vo
     set();
     setConnection(undefined);
   };
+  const ready = address.trim() !== '' && signIn !== undefined;
   const connectOnEnter = (event: React.KeyboardEvent) => {
     if (event.key === 'Enter') {
       event.preventDefault();
-      if (!busy) void run(connect);
+      if (!busy && ready) void run(connect);
     }
   };
 
@@ -83,30 +98,33 @@ export function Connect(props: { server?: Server; onDone: (server: Server) => vo
       <fieldset>
         <legend>Sign in with</legend>
         <Choice
-          name="key"
-          label="An SSH key already on this PC"
-          hint="It must work without a password. Sysel never asks for one."
-          checked={keyFile === undefined}
-          onChoose={() => change(() => setKeyFile(undefined))}
+          name={group}
+          label="A key that only Sysel uses (recommended)"
+          hint="Sysel makes it. You add it to the server once, and can take it away again without affecting anything else."
+          checked={signIn === 'own'}
+          onChoose={() => change(() => setSignIn('own'))}
         />
         <Choice
-          name="key"
-          label="A new key that Sysel makes for this"
-          hint="You add it to the server once."
-          checked={keyFile !== undefined}
-          onChoose={() =>
-            run(async () => {
-              const key = await api.sshKey();
-              change(() => {
-                setOwnKey(key);
-                setKeyFile(key.file);
-              });
-            })
-          }
+          name={group}
+          label="An SSH key that this PC uses already"
+          hint="It must work without a password. Sysel never asks for one."
+          checked={signIn === 'pc'}
+          onChoose={() => change(() => setSignIn('pc'))}
         />
-        {ownKey && keyFile === ownKey.file && (
+        {saved !== undefined && saved !== settings.sshKeyFile && (
+          <Choice
+            name={group}
+            label="The key file from the settings"
+            hint={saved}
+            checked={signIn === 'other'}
+            onChoose={() => change(() => setSignIn('other'))}
+          />
+        )}
+        {ownKey && signIn === 'own' && (
           <div className="quiet stack">
-            <p>Sign in to the server the way you usually do and run this there:</p>
+            <p>
+              If the server does not know this key yet, sign in there the way you usually do and run:
+            </p>
             <Code
               text={`mkdir -p -m 700 ~/.ssh && echo '${ownKey.line}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`}
             />
@@ -131,7 +149,7 @@ export function Connect(props: { server?: Server; onDone: (server: Server) => vo
         />
       ) : (
         <div>
-          <Button primary disabled={busy || address.trim() === ''} onClick={() => run(connect)}>
+          <Button primary disabled={busy || !ready} onClick={() => run(connect)}>
             {busy ? 'Connecting…' : 'Connect'}
           </Button>
         </div>
@@ -140,8 +158,8 @@ export function Connect(props: { server?: Server; onDone: (server: Server) => vo
       {connection?.kind === 'refused' && (
         <Problem
           text={
-            keyFile === undefined
-              ? 'The server did not accept any key of this PC. If your key has a password, let Sysel make a new one.'
+            signIn === 'pc'
+              ? 'The server did not accept any key of this PC. If your key has a password, choose one that only Sysel uses.'
               : 'The server does not know this key yet. Run the command on the server first, as the same user as in the address.'
           }
         />

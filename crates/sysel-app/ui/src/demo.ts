@@ -9,6 +9,7 @@ const settings: Settings = {
   hasPassword: true,
   minPassword: 15,
   startsWithWindows: true,
+  sshKeyFile: 'C:\\Users\\me\\AppData\\Roaming\\Sysel\\ssh_key',
   config: {
     version: 1,
     public_key: 'age1pq1demo',
@@ -192,7 +193,7 @@ const answers: Record<string, (args: any) => unknown> = {
     trusted = true;
   },
   ssh_key: () => ({
-    file: 'C:\\Users\\me\\AppData\\Roaming\\Sysel\\ssh_key',
+    file: settings.sshKeyFile,
     line: 'restrict ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMadeUpForTheDemo sysel',
   }),
   create_password: () => {

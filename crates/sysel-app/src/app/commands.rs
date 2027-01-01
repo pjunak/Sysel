@@ -92,6 +92,8 @@ pub struct Settings {
     /// Fewest characters that a password can have.
     min_password: usize,
     starts_with_windows: bool,
+    /// Where Sysel's own SSH key is, or will be once it is made.
+    ssh_key_file: PathBuf,
 }
 
 #[tauri::command]
@@ -103,6 +105,7 @@ pub fn settings(backend: State<'_, Backend>) -> Answer<Settings> {
         min_password: MIN_PASSWORD_CHARS,
         config,
         starts_with_windows: system::starts_with_windows(),
+        ssh_key_file: backend.files.ssh_key(),
     })
 }
 

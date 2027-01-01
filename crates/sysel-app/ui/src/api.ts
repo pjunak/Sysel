@@ -73,6 +73,8 @@ export interface Settings {
   hasPassword: boolean;
   minPassword: number;
   startsWithWindows: boolean;
+  /** Where Sysel's own SSH key is, or will be once it is made. */
+  sshKeyFile: string;
 }
 
 export type Connection =
