@@ -3,7 +3,7 @@
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC } from '@tauri-apps/api/mocks';
 
-import type { Copy, Job, RunRecord, Settings, Status } from './api.ts';
+import type { Copy, Drive, Job, RunRecord, Settings, Status } from './api.ts';
 
 const settings: Settings = {
   hasPassword: true,
@@ -13,6 +13,9 @@ const settings: Settings = {
   locked: false,
   startsWithWindows: true,
   sshKeyFile: 'C:\\Users\\me\\AppData\\Roaming\\Sysel\\ssh_key',
+  googlePossible: true,
+  googleAccount: 'me@example.com',
+  waitingFolder: 'C:\\Users\\me\\AppData\\Local\\Sysel\\waiting',
   config: {
     version: 1,
     public_key: 'age1pq1demo',
@@ -31,6 +34,7 @@ const settings: Settings = {
         id: 'server-apps',
         name: 'Server apps',
         destination: 'E:\\Backups\\Server',
+        google_drive: 'copy',
         encrypt: true,
         source: {
           kind: 'server',
@@ -61,6 +65,7 @@ const asleep: Status = {
   paused: false,
   skipping: false,
   canSkip: true,
+  transfers: [{ job: 'server-apps', state: 'done', problem: null }],
 };
 let status = asleep;
 let trusted = false;
@@ -126,6 +131,38 @@ function copies(size: number, encrypted: boolean): Copy[] {
       encrypted,
     };
   });
+}
+
+function drive(): Drive {
+  const own = copies(3_100_000_000, true).slice(0, 12);
+  const other = copies(640_000_000, true).slice(0, 2);
+  const onDrive = (copy: Copy, job: string, own: boolean) => ({
+    id: `${job} ${copy.created}`,
+    name: `${job}.tar.zst.age`,
+    job,
+    created: copy.created,
+    size: copy.size,
+    pinned: copy.pinned,
+    own,
+  });
+  return {
+    used: 61_000_000_000,
+    total: 100_000_000_000,
+    copies: [
+      ...own.map((copy) => onDrive(copy, 'server-apps', true)),
+      ...other.map((copy) => onDrive(copy, 'old-laptop', false)),
+    ],
+  };
+}
+
+function restored() {
+  return {
+    folder: 'C:\\Users\\me\\Desktop\\documents',
+    files: 91,
+    skipped: [],
+    missing: [],
+    missing_total: 0,
+  };
 }
 
 function show(change: Partial<Status>) {
@@ -248,21 +285,58 @@ const answers: Record<string, (args: any) => unknown> = {
   pick_folder: () => 'C:\\Users\\me\\Desktop',
   restore: async () => {
     await pause(3000);
-    return {
-      folder: 'C:\\Users\\me\\Desktop\\documents',
-      files: 91,
-      skipped: [],
-      missing: [],
-      missing_total: 0,
-    };
+    return restored();
+  },
+  google_sign_in: async ({ onAddress }) => {
+    onAddress.onmessage(
+      `https://accounts.google.com/o/oauth2/v2/auth?client_id=demo&state=${'made-up-'.repeat(20)}`,
+    );
+    await pause(4000);
+    settings.googleAccount = 'me@example.com';
+  },
+  google_sign_out: () => {
+    settings.googleAccount = null;
+  },
+  google_drive: drive,
+  pin_on_drive: () => undefined,
+  send_now: async () => {
+    show({
+      mood: 'working',
+      title: 'Uploading Server apps to Google Drive',
+      detail: '1.2 GB of 3.1 GB.',
+      percent: 38,
+      working: 'server-apps',
+    });
+  },
+  restore_from_drive: async ({ onStep }) => {
+    for (const bytes of [0, 200_000_000, 640_000_000]) {
+      onStep.onmessage({ kind: 'downloading', bytes, total: 640_000_000 });
+      await pause(1000);
+    }
+    return restored();
   },
 };
 
-/** Add `?new` to the address to see the first start, or `?locked` for "password". */
+/**
+ * Add `?new` to the address to see the first start, `?locked` for "password", or
+ * `?expired` for trouble with Google.
+ */
 export function startDemo() {
   if (location.search === '?new') {
     Object.assign(settings.config, { jobs: [], servers: [], public_key: undefined });
     settings.hasPassword = false;
+    settings.googleAccount = null;
+  }
+  if (location.search === '?expired') {
+    const reason = 'Google no longer accepts the sign-in. Sign in again under Settings.';
+    status = {
+      ...asleep,
+      mood: 'problem',
+      title: 'Server apps is not on Google Drive',
+      detail: `${reason} The copy in the folder is fine.`,
+      transfers: [{ job: 'server-apps', state: 'failed', problem: reason }],
+    };
+    answers.google_drive = () => Promise.reject(reason);
   }
   if (location.search === '?locked') {
     Object.assign(settings, { hasSettingsPassword: true, locked: true });

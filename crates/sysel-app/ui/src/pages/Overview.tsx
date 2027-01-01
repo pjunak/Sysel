@@ -1,9 +1,10 @@
-import { type Copy, type Job, type RunRecord, api } from '../api.ts';
+import { type Copy, type Job, type RunRecord, type Transfer, api } from '../api.ts';
 import { Bar, Button, NotEncrypted, Page, Problem, Section } from '../components.tsx';
-import { count, dayAndTime, disks, lastDays, origin, size } from '../format.ts';
+import { count, dayAndTime, disks, lastDays, origin, savedTo, size } from '../format.ts';
 import { useAction, useApp, useLoad } from '../hooks.ts';
 import { OtherArchive } from '../parts/Archive.tsx';
 import { Copies, DiskSpace, HowItWorks } from '../parts/Charts.tsx';
+import { DriveSpace, useDrive } from '../parts/Google.tsx';
 import { UpdateHint } from '../parts/Updates.tsx';
 
 export function Overview() {
@@ -38,7 +39,14 @@ function Backups() {
   // What is shown here changes when a backup starts or ends.
   const history = useLoad(api.history, status.working);
   const usage = useLoad(api.usage, status.working);
+  const drive = useDrive(settings.config.jobs.some((job) => job.google_drive));
   const { error, run } = useAction();
+  const copies = ({ id, google_drive }: Job): Copy[] | undefined =>
+    google_drive === 'only'
+      ? drive.value?.copies
+          .filter((copy) => copy.job === id && copy.own)
+          .map((copy) => ({ ...copy, encrypted: true }))
+      : usage.value?.find((usage) => usage.job === id)?.copies;
 
   const pause = async (paused: boolean) => (await unlock()) && api.pause(paused);
   const skip = async (skip: boolean) => (await unlock()) && api.skipToday(skip);
@@ -83,7 +91,8 @@ function Backups() {
               key={job.id}
               job={job}
               last={history.value?.find((record) => record.job === job.id)}
-              copies={usage.value?.find((usage) => usage.job === job.id)?.copies}
+              copies={copies(job)}
+              transfer={status.transfers.find((transfer) => transfer.job === job.id)}
               busy={status.working !== null}
             />
           ))}
@@ -95,10 +104,12 @@ function Backups() {
       </Section>
       <Section title="Disk space" actions={<a href="#settings">Change what is kept</a>}>
         <Problem text={usage.error} />
+        <Problem text={drive.error} />
         <div className="panel list">
           {disks(usage.value ?? [], settings.config.jobs).map((disk) => (
             <DiskSpace key={disk.name} {...disk} />
           ))}
+          {drive.value && <DriveSpace drive={drive.value} />}
         </div>
       </Section>
     </Page>
@@ -109,6 +120,7 @@ function JobRow(props: {
   job: Job;
   last: RunRecord | undefined;
   copies: Copy[] | undefined;
+  transfer: Transfer | undefined;
   busy: boolean;
 }) {
   const { config } = useApp().settings;
@@ -123,7 +135,7 @@ function JobRow(props: {
             <span className="strong">{job.name}</span> {!job.encrypt && <NotEncrypted />}
           </div>
           <div className="muted path">
-            {origin(job, config)} to {job.destination}
+            {origin(job, config)} to {savedTo(job)}
           </div>
         </div>
         <div>
@@ -140,6 +152,7 @@ function JobRow(props: {
         </Button>
       </div>
       {copies && <Copies copies={copies} />}
+      {props.transfer && <Upload transfer={props.transfer} busy={props.busy} />}
       {job.encrypt && readable > 0 && (
         <p className="bad">
           {count(readable, 'older copy is', 'older copies are')} not encrypted.{' '}
@@ -147,6 +160,30 @@ function JobRow(props: {
           {readable === 1 ? 'it' : 'them'} in the folder yourself.
         </p>
       )}
+    </div>
+  );
+}
+
+/** Whether the newest backup has reached Google Drive. */
+function Upload({ transfer, busy }: { transfer: Transfer; busy: boolean }) {
+  const { job, state, problem } = transfer;
+  if (state === 'done') {
+    return (
+      <div>
+        <p className="good">✓ The newest backup is on Google Drive</p>
+        <Problem text={problem ?? undefined} />
+      </div>
+    );
+  }
+  const words = {
+    waiting: 'The newest backup is not on Google Drive yet.',
+    stopped: 'You stopped the upload to Google Drive.',
+    failed: `Not on Google Drive. ${problem}`,
+  }[state];
+  return (
+    <div className="row apart">
+      <p className={state === 'failed' ? 'grow bad path' : 'grow muted'}>{words}</p>
+      {!busy && <Button onClick={() => void api.sendNow(job)}>Upload now</Button>}
     </div>
   );
 }

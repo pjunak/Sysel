@@ -2,7 +2,7 @@ import { useState } from 'react';
 
 import { type Job, type Sizes, api } from '../api.ts';
 import { Button, NotEncrypted, Page, Problem, SizeTable } from '../components.tsx';
-import { keeps, origin, rhythm } from '../format.ts';
+import { keeps, origin, rhythm, savedTo } from '../format.ts';
 import { useAction, useApp } from '../hooks.ts';
 import { Rules } from '../parts/Rules.tsx';
 
@@ -54,7 +54,7 @@ function JobPanel({ job }: { job: Job }) {
             {job.name} {!job.encrypt && <NotEncrypted />}
           </h2>
           <p className="muted path">
-            From {origin(job, settings.config)}. Saved to {job.destination}.
+            From {origin(job, settings.config)}. Saved to {savedTo(job)}.
             {job.encrypt && ' Encrypted.'}
           </p>
         </div>
@@ -65,7 +65,7 @@ function JobPanel({ job }: { job: Job }) {
         <div className="quiet stack" role="alert">
           <p>
             Sysel stops backing up {job.name}. The backups that already exist stay in{' '}
-            <span className="path">{job.destination}</span>.
+            <span className="path">{savedTo(job)}</span>.
           </p>
           <div className="row">
             <Button primary disabled={busy} onClick={remove}>

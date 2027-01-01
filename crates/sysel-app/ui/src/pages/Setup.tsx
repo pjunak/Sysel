@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { type Job, type Sizes, type Source, api } from '../api.ts';
+import { type GoogleDrive, type Job, type Sizes, type Source, api } from '../api.ts';
 import {
   Button,
   Check,
@@ -14,9 +14,10 @@ import {
   Problem,
   SizeTable,
 } from '../components.tsx';
-import { keeps, lines, newId, passwordProblem } from '../format.ts';
+import { keeps, lines, newId, passwordProblem, savedTo, target } from '../format.ts';
 import { useAction, useApp } from '../hooks.ts';
 import { Connect } from '../parts/Connect.tsx';
+import { DestinationFields } from '../parts/Google.tsx';
 import { NO_PASSWORD, NewPasswordFields, PasswordAdvice } from '../parts/Password.tsx';
 
 type Step = 'what' | 'connect' | 'folders' | 'password' | 'ready';
@@ -33,7 +34,8 @@ export function Setup() {
   const [more, setMore] = useState('');
   const exclude = [...new Set([...source.exclude, ...lines(more)])];
   const [name, setName] = useState('');
-  const [destination, setDestination] = useState('');
+  const [folder, setFolder] = useState('');
+  const [drive, setDrive] = useState<GoogleDrive>();
   const [time, setTime] = useState(config.schedule.time.slice(0, 5));
   const [encrypt, setEncrypt] = useState(true);
   const [password, setPassword] = useState(NO_PASSWORD);
@@ -41,6 +43,15 @@ export function Setup() {
   const [created, setCreated] = useState<string>();
   const [autostart, setAutostart] = useState(true);
   const { busy, error, run } = useAction();
+
+  const title = name.trim() || (source.folder.split(/[\\/]/).findLast(Boolean) ?? 'Backup');
+  const job: Job = {
+    id: newId(title, []),
+    name: title,
+    encrypt,
+    ...target({ encrypt, drive, folder }, settings.waitingFolder),
+    source: { ...source, folder: source.folder.trim(), exclude },
+  };
 
   const steps: Step[] = [
     'what',
@@ -58,14 +69,6 @@ export function Setup() {
 
   const finish = () =>
     run(async () => {
-      const title = name.trim() || (source.folder.split(/[\\/]/).findLast(Boolean) ?? 'Backup');
-      const job: Job = {
-        id: newId(title, []),
-        name: title,
-        destination: destination.trim(),
-        encrypt,
-        source: { ...source, folder: source.folder.trim(), exclude },
-      };
       const { retention, app, schedule } = config;
       await api.saveGeneral({ retention, app, schedule: { ...schedule, time: `${time}:00` } });
       const chosen = password.password;
@@ -181,12 +184,12 @@ export function Setup() {
             )}
             <Folders key={source.folder} source={source} onChange={setSource} />
             <ExcludeField value={more} onChange={setMore} />
-            <FolderField
-              label="Save backups in"
-              value={destination}
-              placeholder="E:\Backups"
-              hint="Best on another disk. Each backup is one file."
-              onChange={setDestination}
+            <DestinationFields
+              encrypt={encrypt}
+              drive={drive}
+              folder={folder}
+              onDrive={setDrive}
+              onFolder={setFolder}
             />
             <div className="row bottom">
               <div className="grow">
@@ -213,7 +216,11 @@ export function Setup() {
               <Button
                 primary
                 type="submit"
-                disabled={source.folder.trim() === '' || destination.trim() === ''}
+                disabled={
+                  job.source.folder === '' ||
+                  job.destination === '' ||
+                  (job.google_drive !== undefined && settings.googleAccount === null)
+                }
               >
                 Next
               </Button>
@@ -258,7 +265,7 @@ export function Setup() {
           <div className="panel stack">
             <p className="path">
               Every day at {time}, Sysel saves <strong>{source.folder}</strong> to{' '}
-              <strong>{destination}</strong>
+              <strong>{savedTo(job)}</strong>
               {encrypt ? ', encrypted.' : ', without encryption.'}
             </p>
             {exclude.length > 0 && <p className="path">Left out: {exclude.join(', ')}</p>}

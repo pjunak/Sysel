@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { type Restored, type Step, api } from '../api.ts';
+import { type OnDrive, type OnStep, type Restored, type Step, api } from '../api.ts';
 import {
   Button,
   Field,
@@ -13,27 +13,127 @@ import {
 } from '../components.tsx';
 import { count } from '../format.ts';
 import { useAction, useApp, useLoad } from '../hooks.ts';
+import { PickFromDrive, useDrive } from './Google.tsx';
 
 /** Opens a backup that is not in the history, such as one from a computer that broke. */
 export function OtherArchive() {
+  const { googlePossible } = useApp().settings;
   const [path, setPath] = useState<string>();
+  const [onDrive, setOnDrive] = useState(false);
+  const [copy, setCopy] = useState<OnDrive>();
   const { error, run } = useAction();
   const choose = () =>
     run(async () => {
       const chosen = await api.pickArchive();
-      if (chosen !== null) setPath(chosen);
+      if (chosen === null) return;
+      setPath(chosen);
+      setOnDrive(false);
     });
   return (
     <div className="quiet stack">
       <p>
         Looking for a backup from another computer?{' '}
         <LinkButton onClick={choose}>Open a backup file</LinkButton>
+        {googlePossible && (
+          <>
+            {' '}
+            or{' '}
+            <LinkButton
+              onClick={() => {
+                setPath(undefined);
+                setOnDrive(true);
+              }}
+            >
+              look on Google Drive
+            </LinkButton>
+          </>
+        )}
       </p>
       <Problem text={error} />
-      {path !== undefined && (
-        <Archive key={path} path={path} name={path.split(/[\\/]/).at(-1) ?? path} />
+      {path !== undefined && <Archive key={path} path={path} name={fileName(path)} />}
+      {onDrive && (
+        <>
+          <PickFromDrive chosen={copy} onChoose={setCopy} />
+          {copy && <DriveArchive key={copy.id} copy={copy} name={copy.name} />}
+        </>
       )}
     </div>
+  );
+}
+
+function fileName(path: string): string {
+  return path.split(/[\\/]/).at(-1) ?? path;
+}
+
+/** What can be done with a backup on Google Drive. */
+function DriveArchive({ copy, name }: { copy: OnDrive; name: string }) {
+  const { unlock } = useApp();
+  const [pinned, setPinned] = useState(copy.pinned);
+  const [restoring, setRestoring] = useState(false);
+  const { busy, error, run } = useAction();
+  return (
+    <>
+      <div className="row">
+        <Button primary onClick={() => setRestoring(true)}>
+          Get files back
+        </Button>
+        <PinButton
+          pinned={pinned}
+          disabled={busy}
+          onClick={() =>
+            run(async () => {
+              if (!(await unlock())) return;
+              await api.pinOnDrive(copy.id, !pinned);
+              setPinned(!pinned);
+            })
+          }
+        />
+      </div>
+      <Problem text={error} />
+      {restoring && (
+        <Restore
+          name={name}
+          encrypted
+          onClose={() => setRestoring(false)}
+          restore={(...args) => api.restoreFromDrive(copy.id, ...args)}
+        />
+      )}
+    </>
+  );
+}
+
+/** A backup whose file is not in its folder any more. It may still be on Google Drive. */
+function Gone({ path, name }: { path: string; name: string }) {
+  const { value: drive, error } = useDrive();
+  const { googleAccount } = useApp().settings;
+  const copy = drive?.copies.find((copy) => copy.own && copy.name === fileName(path));
+  if (copy) {
+    return (
+      <>
+        <p className="muted">This backup is on Google Drive.</p>
+        <DriveArchive copy={copy} name={name} />
+      </>
+    );
+  }
+  if (googleAccount !== null && !drive && !error) {
+    return <p className="muted">Looking on Google Drive…</p>;
+  }
+  return (
+    <>
+      <p className="muted">
+        This backup is not there any more. It was replaced by newer ones, or its disk is not
+        connected.
+      </p>
+      <Problem text={error} />
+    </>
+  );
+}
+
+function PinButton(props: { pinned: boolean; disabled: boolean; onClick: () => void }) {
+  return (
+    <Button disabled={props.disabled} onClick={props.onClick}>
+      {props.pinned ? 'Allow deleting this one again' : 'Never delete this one'}
+    </Button>
   );
 }
 
@@ -46,14 +146,7 @@ export function Archive({ path, name }: { path: string; name: string }) {
   const close = () => setTask(undefined);
   if (error) return <Problem text={error} />;
   if (!state) return null;
-  if (!state.exists) {
-    return (
-      <p className="muted">
-        This backup is not there any more. It was replaced by newer ones, or its disk is not
-        connected.
-      </p>
-    );
-  }
+  if (!state.exists) return <Gone path={path} name={name} />;
   return (
     <>
       <p className="muted path">{path}</p>
@@ -63,7 +156,8 @@ export function Archive({ path, name }: { path: string; name: string }) {
         </Button>
         <Button onClick={() => setTask('verify')}>Check it again</Button>
         <Button onClick={() => action.run(() => api.showInExplorer(path))}>Show in Explorer</Button>
-        <Button
+        <PinButton
+          pinned={state.pinned}
           disabled={action.busy}
           onClick={() =>
             action.run(async () => {
@@ -72,13 +166,16 @@ export function Archive({ path, name }: { path: string; name: string }) {
               await reload();
             })
           }
-        >
-          {state.pinned ? 'Allow deleting this one again' : 'Never delete this one'}
-        </Button>
+        />
       </div>
       <Problem text={action.error} />
       {task === 'restore' && (
-        <Restore path={path} name={name} encrypted={state.encrypted} onClose={close} />
+        <Restore
+          name={name}
+          encrypted={state.encrypted}
+          onClose={close}
+          restore={(...args) => api.restore(path, ...args)}
+        />
       )}
       {task === 'verify' && (
         <Verify path={path} name={name} encrypted={state.encrypted} onClose={close} />
@@ -88,7 +185,6 @@ export function Archive({ path, name }: { path: string; name: string }) {
 }
 
 interface TaskProps {
-  path: string;
   name: string;
   encrypted: boolean;
   onClose: () => void;
@@ -113,7 +209,14 @@ function PasswordField(props: {
   );
 }
 
-function Restore({ path, name, encrypted, onClose }: TaskProps) {
+function Restore({
+  name,
+  encrypted,
+  onClose,
+  restore,
+}: TaskProps & {
+  restore: (password: string, folder: string, onStep: OnStep) => Promise<Restored>;
+}) {
   const [password, setPassword] = useState('');
   const [folder, setFolder] = useState('');
   const [step, setStep] = useState<Step>({ kind: 'starting' });
@@ -122,7 +225,7 @@ function Restore({ path, name, encrypted, onClose }: TaskProps) {
   const start = () =>
     run(async () => {
       setStep({ kind: 'starting' });
-      setRestored(await api.restore(path, password, folder, setStep));
+      setRestored(await restore(password, folder, setStep));
       setPassword('');
     });
   return (
@@ -186,7 +289,7 @@ function Restore({ path, name, encrypted, onClose }: TaskProps) {
 }
 
 /** Reads a backup again, since a disk can go bad long after it was written. */
-function Verify({ path, name, encrypted, onClose }: TaskProps) {
+function Verify({ path, name, encrypted, onClose }: TaskProps & { path: string }) {
   const [password, setPassword] = useState('');
   const [step, setStep] = useState<Step>({ kind: 'starting' });
   const [checked, setChecked] = useState<{ files: number | null }>();

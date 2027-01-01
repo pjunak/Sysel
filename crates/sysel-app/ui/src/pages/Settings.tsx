@@ -9,6 +9,7 @@ import {
 } from '../components.tsx';
 import { size, spaceNeeded } from '../format.ts';
 import { useAction, useApp, useLoad } from '../hooks.ts';
+import { GoogleSettings } from '../parts/Google.tsx';
 import { LockSettings } from '../parts/Lock.tsx';
 import { PasswordSettings } from '../parts/Password.tsx';
 import { UpdateSettings } from '../parts/Updates.tsx';
@@ -67,6 +68,13 @@ export function Settings() {
           <LockSettings />
         </div>
       </Section>
+      {(settings.googlePossible || settings.googleAccount !== null) && (
+        <Section title="Google Drive">
+          <div className="panel stack wide">
+            <GoogleSettings />
+          </div>
+        </Section>
+      )}
       <Section title="Updates">
         <div className="panel stack wide">
           <UpdateSettings app={app} onChange={changeApp} />

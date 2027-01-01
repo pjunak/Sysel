@@ -13,9 +13,10 @@ import {
   Problem,
   TaskProgress,
 } from '../components.tsx';
-import { count, lines, newId, passwordProblem } from '../format.ts';
+import { count, lines, newId, passwordProblem, target } from '../format.ts';
 import { useAction, useApp } from '../hooks.ts';
 import { Connect } from '../parts/Connect.tsx';
+import { DestinationFields } from '../parts/Google.tsx';
 import { NO_PASSWORD, NewPasswordFields, PasswordAdvice } from '../parts/Password.tsx';
 import { Rules } from '../parts/Rules.tsx';
 
@@ -38,6 +39,7 @@ export function Edit({ id }: { id: string | undefined }) {
   const { jobs } = settings.config;
   const saved = jobs.find((job) => job.id === id);
   const [job, setJob] = useState(saved ?? NEW);
+  const [folder, setFolder] = useState(job.google_drive === 'only' ? '' : job.destination);
   const [password, setPassword] = useState(NO_PASSWORD);
   const [exclude, setExclude] = useState(job.source.exclude.join('\n'));
   const { busy, error, run } = useAction();
@@ -56,6 +58,10 @@ export function Edit({ id }: { id: string | undefined }) {
     ...job,
     id: job.id || newId(job.name, jobs.map((job) => job.id)),
     name: job.name.trim(),
+    ...target(
+      { encrypt: job.encrypt, drive: job.google_drive, folder },
+      settings.waitingFolder,
+    ),
     source: { ...job.source, exclude: lines(exclude) },
   });
   const needsPassword = job.encrypt && settings.config.public_key === undefined;
@@ -109,11 +115,12 @@ export function Edit({ id }: { id: string | undefined }) {
         </fieldset>
         <fieldset>
           <legend>To</legend>
-          <FolderField
-            label="Save in"
-            value={job.destination}
-            placeholder="E:\Backups\Documents"
-            onChange={(destination) => change({ destination })}
+          <DestinationFields
+            encrypt={job.encrypt}
+            drive={job.google_drive}
+            folder={folder}
+            onDrive={(google_drive) => change({ google_drive })}
+            onFolder={setFolder}
           />
         </fieldset>
         <fieldset>

@@ -48,10 +48,14 @@ export interface ServerSource {
 
 export type Source = LocalSource | ServerSource;
 
+/** Whether encrypted backups go to Google Drive as well, or nowhere else. */
+export type GoogleDrive = 'copy' | 'only';
+
 export interface Job {
   id: string;
   name: string;
   destination: string;
+  google_drive?: GoogleDrive;
   encrypt: boolean;
   schedule?: Schedule;
   retention?: Retention;
@@ -79,6 +83,12 @@ export interface Settings {
   startsWithWindows: boolean;
   /** Where Sysel's own SSH key is, or will be once it is made. */
   sshKeyFile: string;
+  /** Whether this copy of Sysel can use Google Drive at all. */
+  googlePossible: boolean;
+  /** The Google account that Sysel is signed in to. */
+  googleAccount: string | null;
+  /** Where backups wait that are kept only on Google Drive. */
+  waitingFolder: string;
 }
 
 export type Connection =
@@ -110,6 +120,14 @@ export interface Status {
   paused: boolean;
   skipping: boolean;
   canSkip: boolean;
+  transfers: Transfer[];
+}
+
+/** Whether the newest backup of a job is on Google Drive. */
+export interface Transfer {
+  job: string;
+  state: 'waiting' | 'done' | 'stopped' | 'failed';
+  problem: string | null;
 }
 
 export interface Note {
@@ -165,6 +183,27 @@ export interface Usage {
   disk: { free: number; total: number } | null;
 }
 
+/** A backup on Google Drive. */
+export interface OnDrive {
+  id: string;
+  /** The name of the file, the same as in a folder. */
+  name: string;
+  job: string;
+  created: string;
+  size: number;
+  pinned: boolean;
+  /** Whether it was locked with the password of this computer. */
+  own: boolean;
+}
+
+export interface Drive {
+  used: number;
+  /** Missing if there is no limit. */
+  total: number | null;
+  /** Newest first. */
+  copies: OnDrive[];
+}
+
 export interface ArchiveState {
   exists: boolean;
   pinned: boolean;
@@ -182,13 +221,13 @@ export interface Restored {
 export type Step =
   | { kind: 'starting' }
   | { kind: 'copying'; bytes: number; folder: string }
-  | { kind: 'checking'; bytes: number; total: number };
+  | { kind: 'checking' | 'uploading' | 'downloading'; bytes: number; total: number };
 
 export type OnStep = (step: Step) => void;
 
-function channel(onStep: OnStep): Channel<Step> {
-  const channel = new Channel<Step>();
-  channel.onmessage = onStep;
+function channel<T>(onMessage: (message: T) => void): Channel<T> {
+  const channel = new Channel<T>();
+  channel.onmessage = onMessage;
   return channel;
 }
 
@@ -238,6 +277,16 @@ export const api = {
     invoke<number | null>('verify', { archive, password, onStep: channel(onStep) }),
   restore: (archive: string, password: string, folder: string, onStep: OnStep) =>
     invoke<Restored>('restore', { archive, password, folder, onStep: channel(onStep) }),
+  /** Answers once the user is done in the browser. `onAddress` gets the page. */
+  googleSignIn: (onAddress: (address: string) => void) =>
+    invoke<void>('google_sign_in', { onAddress: channel(onAddress) }),
+  googleSignOut: () => invoke<void>('google_sign_out'),
+  googleDrive: () => invoke<Drive>('google_drive'),
+  /** Uploads the newest backup again after a failure or a stop. */
+  sendNow: (job: string) => invoke<void>('send_now', { job }),
+  pinOnDrive: (id: string, pinned: boolean) => invoke<void>('pin_on_drive', { id, pinned }),
+  restoreFromDrive: (id: string, password: string, folder: string, onStep: OnStep) =>
+    invoke<Restored>('restore_from_drive', { id, password, folder, onStep: channel(onStep) }),
   pickFolder: (title: string) => invoke<string | null>('pick_folder', { title }),
   showInExplorer: (path: string) => invoke<void>('show_in_explorer', { path }),
   showSettingsFile: () => invoke<void>('show_settings_file'),

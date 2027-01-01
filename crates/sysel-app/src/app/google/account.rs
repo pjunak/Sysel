@@ -229,6 +229,7 @@ impl Google {
 
     /// A token for the next request. Google is asked only if there is none yet.
     pub(super) fn token(&self) -> Result<String> {
+        self.registration()?;
         // Held all the time, so that two requests do not ask for the same.
         let mut access = self.access();
         if let Some(access) = &*access

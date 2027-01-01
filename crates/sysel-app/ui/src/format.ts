@@ -1,6 +1,17 @@
 // Turns data into words. Nothing here touches the screen, so it can be tested.
 
-import type { Config, Copy, Job, Retention, RunRecord, Schedule, Step, Usage } from './api.ts';
+import type {
+  Config,
+  Copy,
+  Drive,
+  GoogleDrive,
+  Job,
+  Retention,
+  RunRecord,
+  Schedule,
+  Step,
+  Usage,
+} from './api.ts';
 
 /** A size for people, such as `1.4 GB`. The app counts the same way. */
 export function size(bytes: number): string {
@@ -67,6 +78,10 @@ export function step(step: Step): string {
       return `Reading ${step.folder || 'files'}, ${size(step.bytes)} so far.`;
     case 'checking':
       return `Checking, ${size(step.bytes)} of ${size(step.total)}.`;
+    case 'uploading':
+      return `Uploading, ${size(step.bytes)} of ${size(step.total)}.`;
+    case 'downloading':
+      return `Downloading, ${size(step.bytes)} of ${size(step.total)}.`;
   }
 }
 
@@ -113,6 +128,22 @@ export function origin(job: Job, config: Config): string {
   return `${server?.address ?? source.server}, ${source.folder}`;
 }
 
+/** Where the copies of a backup are. */
+export function savedTo({ destination, google_drive }: Job): string {
+  if (google_drive === 'only') return 'Google Drive';
+  return google_drive === 'copy' ? `${destination} and Google Drive` : destination;
+}
+
+/** The user's choice of a destination, the way the settings store it. */
+export function target(
+  choice: { encrypt: boolean; drive: GoogleDrive | undefined; folder: string },
+  waitingFolder: string,
+): Pick<Job, 'destination' | 'google_drive'> {
+  const google_drive = choice.encrypt ? choice.drive : undefined;
+  const destination = google_drive === 'only' ? waitingFolder : choice.folder.trim();
+  return { destination, google_drive };
+}
+
 export interface Day {
   date: Date;
   state: 'saved' | 'failed' | 'nothing';
@@ -151,8 +182,10 @@ export interface DiskUse {
 export function disks(usage: Usage[], jobs: Job[]): DiskUse[] {
   const disks = new Map<string, DiskUse>();
   for (const { job, copies, disk } of usage) {
-    const folder = jobs.find((other) => other.id === job)?.destination;
-    if (folder === undefined) continue;
+    const found = jobs.find((other) => other.id === job);
+    // What waits for Google Drive is gone in a moment.
+    if (!found || found.google_drive === 'only') continue;
+    const folder = found.destination;
     const name = /^[a-z]:/i.exec(folder)?.[0].toUpperCase() ?? folder;
     const backups = (disks.get(name)?.backups ?? 0) + total(copies);
     disks.set(name, { name, backups, disk });
@@ -160,8 +193,14 @@ export function disks(usage: Usage[], jobs: Job[]): DiskUse[] {
   return [...disks.values()];
 }
 
+/** The same for Google Drive. Nothing about the disk if the account has no limit. */
+export function driveSpace({ used, total: limit, copies }: Drive): DiskUse {
+  const disk = limit === null ? null : { free: Math.max(0, limit - used), total: limit };
+  return { name: 'Google Drive', backups: total(copies), disk };
+}
+
 /** The space that copies take together. */
-export function total(copies: Copy[]): number {
+export function total(copies: Pick<Copy, 'size'>[]): number {
   return copies.reduce((sum, copy) => sum + copy.size, 0);
 }
 

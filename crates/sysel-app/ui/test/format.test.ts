@@ -5,6 +5,7 @@ import type { Config, Job, RunRecord } from '../src/api.ts';
 import {
   day,
   disks,
+  driveSpace,
   duration,
   keeps,
   lastDays,
@@ -12,8 +13,10 @@ import {
   newId,
   passwordProblem,
   rhythm,
+  savedTo,
   size,
   spaceNeeded,
+  target,
 } from '../src/format.ts';
 
 const now = new Date(2026, 11, 30, 10, 0);
@@ -125,6 +128,25 @@ test('backups on the same disk are added up', () => {
     { name: 'E:', backups: 15, disk },
     { name: 'F:', backups: 0, disk: null },
   ]);
+});
+
+test('space on Google Drive is counted even without a limit', () => {
+  const copy = { id: '1', name: 'a', job: 'a', created: '', size: 5, pinned: false, own: true };
+  const drive = { used: 12, total: 10, copies: [copy, { ...copy, id: '2', own: false }] };
+  const space = { name: 'Google Drive', backups: 10 };
+  assert.deepEqual(driveSpace(drive), { ...space, disk: { free: 0, total: 10 } });
+  assert.deepEqual(driveSpace({ ...drive, total: null }), { ...space, disk: null });
+});
+
+test('only an encrypted backup can choose Google Drive', () => {
+  const choice = { encrypt: true, drive: 'only', folder: ' E:/Backups ' } as const;
+  const only = target(choice, 'C:/waiting');
+  assert.deepEqual(only, { destination: 'C:/waiting', google_drive: 'only' });
+  assert.equal(savedTo({ ...only } as Job), 'Google Drive');
+  const copy = target({ ...choice, drive: 'copy' }, 'C:/waiting');
+  assert.equal(savedTo({ ...copy } as Job), 'E:/Backups and Google Drive');
+  const readable = target({ ...choice, encrypt: false }, 'C:/waiting');
+  assert.deepEqual(readable, { destination: 'E:/Backups', google_drive: undefined });
 });
 
 test('the rules of a backup are told in words', () => {

@@ -149,6 +149,7 @@ export function Choice(props: {
   label: string;
   hint: string;
   checked: boolean;
+  disabled?: boolean;
   onChoose: () => void;
 }) {
   return (
@@ -157,6 +158,7 @@ export function Choice(props: {
         type="radio"
         name={props.name}
         checked={props.checked}
+        disabled={props.disabled}
         onChange={() => props.onChoose()}
       />
       <span>
@@ -345,7 +347,7 @@ export function Bar({ percent }: { percent: number | null }) {
 /** A task that the user is waiting for, with a way out. */
 export function TaskProgress({ step }: { step: Step }) {
   const percent =
-    step.kind === 'checking' && step.total > 0
+    'total' in step && step.total > 0
       ? Math.min(100, Math.floor((step.bytes * 100) / step.total))
       : null;
   return (
