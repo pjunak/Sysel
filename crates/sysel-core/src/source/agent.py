@@ -32,6 +32,11 @@ REPORT_NAME = ".sysel-report.json"
 SQLITE_MAGIC = b"SQLite format 3\0"
 # Files that belong to a SQLite database. A snapshot already includes them.
 SQLITE_COMPANIONS = ("-wal", "-shm", "-journal")
+# Python has names for these only since 3.11.
+SQLITE_BUSY = 5
+SQLITE_LOCKED = 6
+# How long to wait for another program to unlock a database.
+LOCK_SECONDS = 10
 # Most paths that the report names. Beyond that, only the totals grow.
 MAX_LISTED = 200
 
@@ -162,11 +167,14 @@ class Archive:
     def add_as_is(self, path):
         """Adds a folder entry or a symbolic link, without following it."""
         try:
-            self.tar.addfile(self.tar.gettarinfo(os.path.join(self.root, path), path))
+            info = self.tar.gettarinfo(os.path.join(self.root, path), path)
         except FileNotFoundError:
-            pass  # Removed since the folder was listed.
-        except PermissionError as error:
+            return  # Removed since the folder was listed.
+        except OSError as error:
             self.report.skip(path, explain(error))
+            return
+        if info is not None:  # None: it became a socket.
+            self.tar.addfile(info)
 
     def add_file(self, path):
         if path == REPORT_NAME:
@@ -359,11 +367,17 @@ def leaves_no_trace(database):
 def copy_with_sqlite(sqlite3, source, target, read_only):
     quoted = source.replace("%", "%25").replace("?", "%3f").replace("#", "%23")
     uri = "file:%s?mode=%s" % (quoted, "ro" if read_only else "rw")
-    origin = sqlite3.connect(uri, uri=True, timeout=60)
+
+    def give_up_if_locked(status, _remaining, _total):
+        # Python would try again forever, and some programs never let go.
+        if status in (SQLITE_BUSY, SQLITE_LOCKED):
+            raise sqlite3.OperationalError("another program has locked it")
+
+    origin = sqlite3.connect(uri, uri=True, timeout=LOCK_SECONDS)
     try:
         copy = sqlite3.connect(target)
         try:
-            origin.backup(copy)
+            origin.backup(copy, progress=give_up_if_locked)
         finally:
             copy.close()
     finally:

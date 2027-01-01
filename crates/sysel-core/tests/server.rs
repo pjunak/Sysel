@@ -9,9 +9,10 @@
 #![allow(clippy::unwrap_used)]
 
 use std::fs;
+use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -215,6 +216,54 @@ db.close()",
     assert_eq!(outcome.report.databases, 1);
     assert_eq!(outcome.report.warnings, []);
     assert_eq!(names(), ["app.db", "hello.txt"]);
+    fixture.assert_home_is_clean();
+}
+
+#[test]
+fn a_database_that_stays_locked_does_not_stop_the_backup() {
+    let fixture = Fixture::new();
+    let mut program = Command::new("python3")
+        .args([
+            "-c",
+            "import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+db.execute('create table t (x)')
+db.execute('insert into t values (42)')
+db.execute('begin exclusive')
+print('locked', flush=True)
+sys.stdin.read()",
+        ])
+        .arg(fixture.path("data/app.db"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(program.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line, "locked\n");
+
+    // Without a limit, this would never end. Then the test must not hang either.
+    let cancel = CancelToken::new();
+    let stop = cancel.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(60));
+        stop.cancel();
+    });
+    let result = fixture.backup(&cancel);
+    program.kill().unwrap();
+    program.wait().unwrap();
+
+    let outcome = result.unwrap();
+    assert_eq!(outcome.report.databases, 1);
+    assert_eq!(outcome.report.warnings, []);
+    let row = python(
+        "import sqlite3, sys
+print(sqlite3.connect(sys.argv[1]).execute('select x from t').fetchone()[0])",
+        &fixture.restore(&outcome).join("app.db"),
+    );
+    assert_eq!(row, "42");
     fixture.assert_home_is_clean();
 }
 
