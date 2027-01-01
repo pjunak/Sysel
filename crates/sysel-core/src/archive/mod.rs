@@ -19,7 +19,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
-pub use key::{save_key, unlock};
+pub use key::{key_id, key_name, save_key, unlock};
 pub use read::{Restored, export, is_encrypted, restore, verify};
 pub(crate) use write::write;
 
@@ -169,14 +169,24 @@ pub(crate) fn prune(
         if backup.path == new || kept.contains(&backup.created) || pinned() {
             continue;
         }
-        // The archive goes first: a manifest on its own is harmless, but an
-        // archive on its own would never be cleaned up.
-        for path in [&backup.path, &manifest_path(&backup.path)] {
-            fs::remove_file(path).map_err(|e| Error::io("cannot delete", path, e))?;
-        }
+        remove(&backup.path)?;
         deleted.push(backup.path);
     }
     Ok(deleted)
+}
+
+/// Deletes an archive and its manifest, whatever the rules say.
+///
+/// # Errors
+///
+/// Fails if one of them cannot be deleted.
+pub fn remove(archive: &Path) -> Result<()> {
+    // The archive goes first: a manifest on its own is harmless, but an archive on
+    // its own would never be cleaned up.
+    for path in [archive, &manifest_path(archive)] {
+        fs::remove_file(path).map_err(|e| Error::io("cannot delete", path, e))?;
+    }
+    Ok(())
 }
 
 /// File name for a backup of `job` that was started at `created`.
@@ -190,20 +200,44 @@ fn file_name(job: &Id, created: Timestamp, encrypted: bool) -> String {
     format!("{job}_{time}{suffix}")
 }
 
-/// Reads a name made by [`file_name`]. `None` for any other file.
-fn parse_name(name: &str, job: &Id) -> Option<(Timestamp, bool)> {
-    let rest = name.strip_prefix(job.as_str())?.strip_prefix('_')?;
-    let (time, encrypted) = match rest.strip_suffix(ENCRYPTED_SUFFIX) {
-        Some(time) => (time, true),
-        None => (rest.strip_suffix(PLAIN_SUFFIX)?, false),
+/// What the name of an archive says about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Name {
+    /// The backup that made it.
+    pub job: Id,
+    /// When it was started.
+    pub created: Timestamp,
+    /// Whether opening it needs the recovery key.
+    pub encrypted: bool,
+}
+
+/// Reads the file name of an archive. `None` for any other file.
+#[must_use]
+pub fn read_name(name: &str) -> Option<Name> {
+    let (rest, encrypted) = match name.strip_suffix(ENCRYPTED_SUFFIX) {
+        Some(rest) => (rest, true),
+        None => (name.strip_suffix(PLAIN_SUFFIX)?, false),
     };
+    let (job, time) = rest.rsplit_once('_')?;
+    let job: Id = job.parse().ok()?;
     let created = jiff::civil::DateTime::strptime(TIME_FORMAT, time)
         .ok()?
         .to_zoned_datetime(TimeZone::UTC)
         .ok()?
         .timestamp();
     // Reject spellings that Sysel would not have produced.
-    (file_name(job, created, encrypted) == name).then_some((created, encrypted))
+    (file_name(&job, created, encrypted) == name).then_some(Name {
+        job,
+        created,
+        encrypted,
+    })
+}
+
+/// Like [`read_name`], but only for archives of `job`.
+fn parse_name(name: &str, job: &Id) -> Option<(Timestamp, bool)> {
+    read_name(name)
+        .filter(|name| name.job == *job)
+        .map(|name| (name.created, name.encrypted))
 }
 
 /// Adds `suffix` to a file name, after any extension it already has.
@@ -213,7 +247,9 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
-fn manifest_path(archive: &Path) -> PathBuf {
+/// Where the description of `archive` is.
+#[must_use]
+pub fn manifest_path(archive: &Path) -> PathBuf {
     with_suffix(archive, MANIFEST_SUFFIX)
 }
 

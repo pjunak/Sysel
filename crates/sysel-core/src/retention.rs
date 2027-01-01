@@ -38,7 +38,8 @@ impl Default for Retention {
 
 impl Retention {
     /// Returns the backups that the rules keep. The newest is always among them.
-    pub(crate) fn keep(&self, backups: &[Timestamp], zone: &TimeZone) -> BTreeSet<Timestamp> {
+    #[must_use]
+    pub fn keep(&self, backups: &[Timestamp], zone: &TimeZone) -> BTreeSet<Timestamp> {
         let mut newest_first = backups.to_vec();
         newest_first.sort_unstable_by(|a, b| b.cmp(a));
 

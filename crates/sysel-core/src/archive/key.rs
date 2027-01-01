@@ -21,6 +21,18 @@ const SUFFIX: &str = ".age";
 /// Longest file that is taken for a locked key.
 const MAX_BYTES: u64 = 64 * 1024;
 
+/// A short name for `key`, to tell which backups it opens.
+#[must_use]
+pub fn key_id(key: &PublicKey) -> String {
+    hex::encode(&Sha256::digest(key.to_string())[..6])
+}
+
+/// Name of the file with the locked `key`.
+#[must_use]
+pub fn key_name(key: &PublicKey) -> String {
+    format!("{PREFIX}{}{SUFFIX}", key_id(key))
+}
+
 /// Puts `locked` into `folder`, or updates it after a change of the password.
 ///
 /// The name depends on the key. A new key therefore never replaces the one that
@@ -30,8 +42,7 @@ const MAX_BYTES: u64 = 64 * 1024;
 ///
 /// Fails if the file cannot be written.
 pub fn save_key(folder: &Path, key: &PublicKey, locked: &LockedKey) -> Result<()> {
-    let digest = hex::encode(Sha256::digest(key.to_string()));
-    let path = folder.join(format!("{PREFIX}{}{SUFFIX}", &digest[..12]));
+    let path = folder.join(key_name(key));
     if read(&path).as_ref() == Some(locked) {
         return Ok(());
     }

@@ -137,6 +137,9 @@ pub struct Job {
     pub name: String,
     /// Folder that the archives are saved in.
     pub destination: PathBuf,
+    /// Whether they also go to the user's Google Drive. Only the app does that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub google_drive: Option<GoogleDrive>,
     /// Whether the archives are encrypted.
     #[serde(default = "yes")]
     pub encrypt: bool,
@@ -148,6 +151,16 @@ pub struct Job {
     pub retention: Option<Retention>,
     /// What is backed up.
     pub source: Source,
+}
+
+/// What Google Drive is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GoogleDrive {
+    /// A second place, in addition to the destination.
+    Copy,
+    /// The only place. An archive waits in the destination until it has arrived.
+    Only,
 }
 
 /// Where the files of a job come from.
@@ -332,6 +345,11 @@ impl Config {
         if job.encrypt && self.public_key.is_none() {
             return Err(Error::Config(
                 "it is encrypted, but no recovery key has been set up".into(),
+            ));
+        }
+        if job.google_drive.is_some() && !job.encrypt {
+            return Err(Error::Config(
+                "only encrypted backups can go to Google Drive".into(),
             ));
         }
         if !job.destination.is_absolute() {
@@ -533,6 +551,20 @@ mod tests {
         );
         rejects("id = \"apps\"", "id = \"../apps\"", "not a valid id");
         rejects("kind = \"local\"", "kind = \"local\"\nfodler = 1", "fodler");
+    }
+
+    #[test]
+    fn nothing_readable_goes_to_google_drive() {
+        rejects(
+            "encrypt = false",
+            "encrypt = false\ngoogle_drive = \"copy\"",
+            "only encrypted",
+        );
+        let text = sample().replace("encrypt = false", "google_drive = \"only\"");
+        let config = Config::from_toml(&text).unwrap();
+        let documents = config.job("documents").unwrap();
+        assert_eq!(documents.google_drive, Some(GoogleDrive::Only));
+        assert_eq!(config.job("apps").unwrap().google_drive, None);
     }
 
     #[test]
