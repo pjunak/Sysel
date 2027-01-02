@@ -866,7 +866,10 @@ mod tests {
         fixture.wait_for(|status| status.mood == Mood::Working);
         let status = fixture.wait_for(rests);
         assert_eq!(status.mood, Mood::Asleep, "{status:?}");
-        assert!(status.title.contains("tomorrow at 00:00"), "{status:?}");
+        assert!(
+            status.detail.contains("next one tomorrow at 00:00"),
+            "{status:?}"
+        );
         assert!(matches!(
             fixture.records()[..],
             [Record {

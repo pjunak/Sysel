@@ -9,7 +9,7 @@ use serde::Serialize;
 use sysel_core::Progress;
 use sysel_core::config::{GoogleDrive, Id, Job};
 use sysel_core::disk::size_text;
-use sysel_core::history::{Record, RunResult};
+use sysel_core::history::RunResult;
 
 use super::plan::{Memory, Plan, TransferResult};
 
@@ -231,14 +231,11 @@ impl Status {
             }
         });
         let next = jobs.iter().map(|job| memory.next(plan, job)).min();
-        let next = next.map_or(String::new(), |next| {
-            if next <= plan.now {
-                "now".into()
-            } else {
-                when(next, plan.now, plan.zone)
-            }
-        });
+        let next = next.map_or(String::new(), |next| when_due(next, plan));
         let last = last_good(plan, None);
+        let never = jobs
+            .iter()
+            .find(|job| newest_good(plan, Some(&job.id)).is_none());
 
         if let Some((job, reason)) = failed {
             self.mood = Mood::Problem;
@@ -273,11 +270,18 @@ impl Status {
         } else if let Some(job) = waiting {
             self.title = "Waiting for a full-screen program".into();
             self.detail = format!("{} starts when it is closed. {last}", job.name);
-        } else {
-            // "today" would be odd here.
-            let until = next.strip_prefix("today at ").unwrap_or(&next);
-            self.title = format!("Asleep until {until}");
-            self.detail = last;
+        } else if let Some(job) = never {
+            self.title = format!("{} has no backup yet", job.name);
+            let first = when_due(memory.next(plan, job), plan);
+            self.detail = format!("The first one starts {first}.");
+        } else if let Some((time, skipped)) = newest_good(plan, None) {
+            self.title = "Your files are backed up".into();
+            let time = when(time, plan.now, plan.zone);
+            self.detail = format!("Last backup {time}, next one {next}.");
+            if skipped > 0 {
+                let files = if skipped == 1 { "file" } else { "files" };
+                self.detail += &format!(" {skipped} {files} could not be read.");
+            }
         }
         let is_fine = self.mood != Mood::Problem;
         if memory.paused || (waiting.is_some() && is_fine) {
@@ -333,20 +337,38 @@ pub fn kept_here(job: &Job) -> &'static str {
 
 /// A sentence about the last good backup, of one job or of any.
 pub fn last_good(plan: &Plan<'_>, job: Option<&Id>) -> String {
-    let good = |record: &&Record| {
-        matches!(record.result, RunResult::Done { .. })
-            && job.is_none_or(|job| record.job == *job)
-            && plan.config.jobs.iter().any(|job| job.id == record.job)
-    };
-    let Some(record) = plan.records.iter().rfind(good) else {
+    let Some((time, skipped)) = newest_good(plan, job) else {
         return "There is no good backup yet.".into();
     };
-    let time = when(record.finished, plan.now, plan.zone);
-    match record.result {
-        RunResult::Done { skipped, .. } if skipped > 0 => {
-            format!("The last good backup is from {time}, without {skipped} unreadable files.")
-        }
-        _ => format!("The last good backup is from {time}."),
+    let time = when(time, plan.now, plan.zone);
+    if skipped > 0 {
+        format!("The last good backup is from {time}, without {skipped} unreadable files.")
+    } else {
+        format!("The last good backup is from {time}.")
+    }
+}
+
+/// When the last good backup ended, of one job or of any, and how many files it
+/// could not read.
+fn newest_good(plan: &Plan<'_>, job: Option<&Id>) -> Option<(Timestamp, u64)> {
+    let records = plan.records.iter().rev().filter(|record| {
+        job.is_none_or(|job| record.job == *job)
+            && plan.config.jobs.iter().any(|job| job.id == record.job)
+    });
+    records
+        .filter_map(|record| match record.result {
+            RunResult::Done { skipped, .. } => Some((record.finished, skipped)),
+            _ => None,
+        })
+        .next()
+}
+
+/// The time of a run that is ahead, or `now` if it is due.
+fn when_due(time: Timestamp, plan: &Plan<'_>) -> String {
+    if time <= plan.now {
+        "now".into()
+    } else {
+        when(time, plan.now, plan.zone)
     }
 }
 
@@ -394,6 +416,7 @@ mod tests {
     use super::*;
     use crate::app::plan::Ending;
     use sysel_core::Config;
+    use sysel_core::history::Record;
 
     fn at(text: &str) -> Timestamp {
         format!("{text}Z").parse().unwrap()
@@ -456,11 +479,26 @@ mod tests {
     fn a_quiet_day() {
         let status = status(&[record("2026-12-29T20:00:00", done(5))], |_| {});
         assert_eq!(status.mood, Mood::Asleep);
-        assert_eq!(status.title, "Asleep until 20:00");
+        assert_eq!(status.title, "Your files are backed up");
         assert_eq!(
             status.detail,
-            "The last good backup is from yesterday at 20:00, without 5 unreadable files."
+            "Last backup yesterday at 20:00, next one today at 20:00. 5 files could not be read."
         );
+    }
+
+    #[test]
+    fn nothing_is_called_backed_up_before_every_backup_has_worked() {
+        let stopped = record("2026-12-29T20:00:00", RunResult::Stopped);
+        for records in [&[][..], &[stopped][..]] {
+            let status = status(records, |_| {});
+            assert_eq!(status.mood, Mood::Asleep);
+            assert_eq!(status.title, "Server apps has no backup yet");
+            assert!(
+                status.detail.starts_with("The first one starts "),
+                "{}",
+                status.detail
+            );
+        }
     }
 
     #[test]
