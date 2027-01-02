@@ -1,5 +1,5 @@
 import type { Job } from '../api.ts';
-import { Check, RetentionFields, ScheduleFields } from '../components.tsx';
+import { RetentionFields, ScheduleFields, Switch } from '../components.tsx';
 import { keeps, rhythm } from '../format.ts';
 import { useApp } from '../hooks.ts';
 
@@ -9,7 +9,7 @@ export function Rules(props: { job: Job; onChange: (part: Partial<Job>) => void 
   const { job, onChange } = props;
   return (
     <>
-      <Check
+      <Switch
         label="Run at its own time"
         hint={job.schedule ? undefined : `Otherwise as in Settings: ${rhythm(config.schedule)}.`}
         checked={job.schedule !== undefined}
@@ -18,7 +18,7 @@ export function Rules(props: { job: Job; onChange: (part: Partial<Job>) => void 
       {job.schedule && (
         <ScheduleFields value={job.schedule} onChange={(schedule) => onChange({ schedule })} />
       )}
-      <Check
+      <Switch
         label="Keep its own number of copies"
         hint={job.retention ? undefined : `Otherwise as in Settings: ${keeps(config.retention)}.`}
         checked={job.retention !== undefined}

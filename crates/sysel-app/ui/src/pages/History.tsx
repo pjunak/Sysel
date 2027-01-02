@@ -1,85 +1,82 @@
-import { Fragment, useState } from 'react';
+import { useState } from 'react';
 
 import { type RunRecord, api } from '../api.ts';
-import { LinkButton, Notes, Page, Problem } from '../components.tsx';
+import { Entry, Notes, Page, Problem } from '../components.tsx';
 import { count, dayAndTime, duration, result } from '../format.ts';
 import { useApp, useLoad } from '../hooks.ts';
-import { Archive, OtherArchive } from '../parts/Archive.tsx';
+import { Archive } from '../parts/Archive.tsx';
+import type { IconName } from '../parts/Icons.tsx';
 
-export function History() {
+const ICONS: Record<RunRecord['result'], [IconName, 'good' | 'bad' | 'muted']> = {
+  done: ['check', 'good'],
+  failed: ['alert', 'bad'],
+  stopped: ['stopped', 'muted'],
+};
+
+/** Everything that ran. `shown` is the run that is open at first, see `keyOf`. */
+export function History({ shown }: { shown: string }) {
   const { settings, status } = useApp();
   const history = useLoad(api.history, status.working);
-  const [open, setOpen] = useState<string>();
+  const [open, setOpen] = useState(shown);
   const name = (id: string) => settings.config.jobs.find((job) => job.id === id)?.name ?? id;
 
   return (
-    <Page title="History">
-      <OtherArchive />
+    <Page title="History" intro="Every backup that ran, and what it could not read.">
       <Problem text={history.error} />
-      {history.value?.length === 0 && <p className="muted">Nothing has run yet.</p>}
+      {history.value?.length === 0 && (
+        <p className="muted">Nothing has run yet. The first backup will show up here.</p>
+      )}
       {history.value && history.value.length > 0 && (
-        <table>
-          <thead>
-            <tr>
-              <th>When</th>
-              <th>Backup</th>
-              <th>Result</th>
-              <th className="number">Took</th>
-            </tr>
-          </thead>
-          <tbody>
-            {history.value.map((record) => {
-              const key = `${record.job} ${record.started}`;
-              const isOpen = key === open;
-              return (
-                <Fragment key={key}>
-                  <tr>
-                    <td>
-                      <LinkButton
-                        aria-expanded={isOpen}
-                        onClick={() => setOpen(isOpen ? undefined : key)}
-                      >
-                        {dayAndTime(new Date(record.started))}
-                      </LinkButton>
-                    </td>
-                    <td>{name(record.job)}</td>
-                    <td className={record.result === 'failed' ? 'bad' : undefined}>
+        <div className="panel entries">
+          {history.value.map((record) => {
+            const key = keyOf(record);
+            const [icon, tone] = ICONS[record.result];
+            return (
+              <Entry
+                key={key}
+                icon={icon}
+                tone={tone}
+                title={dayAndTime(new Date(record.started))}
+                text={
+                  <>
+                    {name(record.job)}{' '}
+                    <span className={record.result === 'failed' ? 'bad' : 'muted'}>
                       {result(record)}
-                      {record.result === 'done' && record.skipped > 0 && (
-                        <span className="muted">, {count(record.skipped, 'file')} unreadable</span>
-                      )}
-                    </td>
-                    <td className="number">{duration(record)}</td>
-                  </tr>
-                  {isOpen && (
-                    <tr className="details">
-                      <td colSpan={4}>
-                        <Details record={record} name={name(record.job)} />
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
-              );
-            })}
-          </tbody>
-        </table>
+                      {record.result === 'done' &&
+                        record.skipped > 0 &&
+                        `, ${count(record.skipped, 'file')} unreadable`}
+                    </span>
+                  </>
+                }
+                end={duration(record)}
+                open={key === open}
+                onToggle={() => setOpen(key === open ? '' : key)}
+              >
+                <Details record={record} name={name(record.job)} />
+              </Entry>
+            );
+          })}
+        </div>
       )}
     </Page>
   );
 }
 
+function keyOf({ job, started }: RunRecord): string {
+  return `${job}/${started}`;
+}
+
 function Details({ record, name }: { record: RunRecord; name: string }) {
   if (record.result !== 'done') {
     return (
-      <div className="panel">
-        {record.result === 'failed'
-          ? 'Nothing was saved. Older backups were not touched.'
-          : 'You stopped it, so nothing was saved. Older backups were not touched.'}
-      </div>
+      <p>
+        {record.result === 'stopped' && 'You stopped it. '}
+        Nothing was saved. Older backups were not touched.
+      </p>
     );
   }
   return (
-    <div className="panel stack">
+    <>
       <p>
         {count(record.files, 'file')} saved
         {record.databases > 0 && `, ${count(record.databases, 'database')} copied and tested`}.
@@ -89,7 +86,10 @@ function Details({ record, name }: { record: RunRecord; name: string }) {
       {record.cleanup_error && (
         <Problem text={`Old backups could not be deleted. ${record.cleanup_error}`} />
       )}
-      <Archive path={record.archive} name={name} />
-    </div>
+      <Archive
+        path={record.archive}
+        name={`${name}, ${dayAndTime(new Date(record.started))}`}
+      />
+    </>
   );
 }

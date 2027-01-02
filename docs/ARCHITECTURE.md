@@ -79,10 +79,14 @@ no logic of its own: it asks for data, shows it and sends requests. `api.ts` lis
 all of them and must match `commands.rs`. The app checks everything that arrives,
 as it does with a settings file that was edited by hand.
 
-Pages that show something (`Overview`, `History`) are kept apart from those that
-change something. If there is a settings password, the window hides the latter, but
-what counts is `commands.rs`: `Backend::edit` and `check_lock` refuse every change
-until the password has been entered.
+Pages that show something (`Overview`, `Restore`, `History`) are kept apart from
+those that change something. If there is a settings password, the window hides the
+latter, but what counts is `commands.rs`: `Backend::edit` and `check_lock` refuse
+every change until the password has been entered.
+
+The picture at the top of the overview (`Scene`) shows the state of the app: the
+sysel sleeps, carries, waits or is alarmed. One grain in its burrow stands for one
+copy, and so it does next to each backup.
 
 ## Google Drive
 

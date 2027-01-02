@@ -44,17 +44,18 @@ put the backups, and the password that opens them. Save that password in a passw
 manager and on paper. **Without it, nobody can open the encrypted backups.** After
 that, Sysel lives in the tray.
 
-In the window, Overview and History show how the backups are doing. Backups, Servers
-and Settings are for changing them, and can have a password of their own, set under
-Settings.
+In the window, Overview and History show how the backups are doing. Get files back
+lists every copy that there is, in folders and on Google Drive. Backups, Servers and
+Settings are for changing things, and can have a password of their own, set under
+Settings, Passwords.
 
 For Google Drive, choose it as the destination of a backup and sign in in your
 browser. Each backup is uploaded right after it is finished. Old copies there are
 deleted by the same rules as in a folder, but only after the new one has arrived
 undamaged.
 
-If that computer is gone, install Sysel on another one, choose Open a backup file or
-look on Google Drive on its first page, and enter the password. A backup in a folder
+If that computer is gone, install Sysel on another one, choose Get files back, open
+the backup file or look on Google Drive, and enter the password. A backup in a folder
 needs the `sysel-key-….age` file next to it, so always copy the whole folder.
 
 To build the app yourself, you need [Rust](https://rustup.rs), whose right version

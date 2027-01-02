@@ -35,7 +35,7 @@ const ANOTHER = '';
 
 /** Changes the backup called `id`, or adds one if there is no `id`. */
 export function Edit({ id }: { id: string | undefined }) {
-  const { settings, reload } = useApp();
+  const { settings, reload, say } = useApp();
   const { jobs } = settings.config;
   const saved = jobs.find((job) => job.id === id);
   const [job, setJob] = useState(saved ?? NEW);
@@ -76,6 +76,7 @@ export function Edit({ id }: { id: string | undefined }) {
       }
       await api.saveJob(complete(), !saved);
       await reload();
+      say('Backup saved');
       location.hash = 'backups';
     });
 
@@ -88,17 +89,10 @@ export function Edit({ id }: { id: string | undefined }) {
       }}
     >
       <a href="#backups">Back to all backups</a>
-      <Page title={saved ? `Edit ${saved.name}` : 'Add a backup'}>
-        <fieldset>
-          <legend>Encryption</legend>
-          <EncryptCheck checked={job.encrypt} onChange={(encrypt) => change({ encrypt })} />
-          {needsPassword && (
-            <>
-              <PasswordAdvice />
-              <NewPasswordFields value={password} onChange={setPassword} />
-            </>
-          )}
-        </fieldset>
+      <Page
+        title={saved ? `Edit ${saved.name}` : 'Add a backup'}
+        intro={saved && 'Nothing changes until you save.'}
+      >
         <Field label="Name">
           <input
             type="text"
@@ -109,12 +103,22 @@ export function Edit({ id }: { id: string | undefined }) {
           />
         </Field>
         <fieldset>
-          <legend>From</legend>
+          <legend>Who can read it</legend>
+          <EncryptCheck checked={job.encrypt} onChange={(encrypt) => change({ encrypt })} />
+          {needsPassword && (
+            <>
+              <PasswordAdvice />
+              <NewPasswordFields value={password} onChange={setPassword} />
+            </>
+          )}
+        </fieldset>
+        <fieldset>
+          <legend>What to back up</legend>
           <SourceFields source={job.source} onChange={(source) => change({ source })} />
           <ExcludeField value={exclude} onChange={setExclude} />
         </fieldset>
         <fieldset>
-          <legend>To</legend>
+          <legend>Where the copies go</legend>
           <DestinationFields
             encrypt={job.encrypt}
             drive={job.google_drive}
@@ -124,13 +128,13 @@ export function Edit({ id }: { id: string | undefined }) {
           />
         </fieldset>
         <fieldset>
-          <legend>When and how many to keep</legend>
+          <legend>When, and how far back</legend>
           <Rules job={job} onChange={change} />
         </fieldset>
         <Problem text={error} />
         <div className="row">
           <Button primary type="submit" disabled={busy}>
-            Save
+            {busy ? 'Saving…' : 'Save backup'}
           </Button>
           <Button onClick={() => (location.hash = 'backups')}>Cancel</Button>
         </div>
@@ -194,6 +198,7 @@ function SourceFields(props: { source: Source; onChange: (source: Source) => voi
           </Field>
           <Check
             label="Take safe copies of SQLite databases"
+            hint="Recommended. A copy made while an app writes could be broken."
             checked={source.sqlite_snapshots}
             onChange={(sqlite_snapshots) => onChange({ ...source, sqlite_snapshots })}
           />

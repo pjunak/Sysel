@@ -1,45 +1,71 @@
 // Pictures of numbers. Each says the same in words next to it.
 
-import { useState } from 'react';
+import type { RunRecord } from '../api.ts';
+import {
+  type DiskUse,
+  type Kept,
+  byAge,
+  count,
+  dayAndTime,
+  daysInWords,
+  lastDays,
+  size,
+  total,
+} from '../format.ts';
+import { Icon, type IconName } from './Icons.tsx';
 
-import type { Copy } from '../api.ts';
-import { type DiskUse, count, day, dayAndTime, size, total } from '../format.ts';
-
-/** More bars than this would be too thin to point at. */
-const MOST_BARS = 40;
-
-/** One bar for each copy that is still there, as high as it is large. */
-export function Copies({ copies }: { copies: Copy[] }) {
-  const [pointed, setPointed] = useState<Copy>();
-  const newest = copies[0];
-  const oldest = copies.at(-1);
-  if (!newest || !oldest) return <p className="muted">No copies yet.</p>;
-  const shown = copies.slice(0, MOST_BARS).toReversed();
-  const largest = Math.max(...shown.map((copy) => copy.size), 1);
-  const summary = `${count(copies.length, 'copy', 'copies')}, ${size(total(copies))} together`;
-  const since = copies.length > 1 ? `, back to ${day(new Date(oldest.created))}` : '';
+/** One grain for each copy that there is, like the store of a sysel. */
+export function Copies({ job, copies }: { job: string; copies: Kept[] }) {
+  if (copies.length === 0) return <p className="muted">No copies yet.</p>;
   return (
-    <div>
-      <div
-        className="copies"
-        role="img"
-        aria-label={`Sizes of the copies: ${summary}`}
-        onMouseLeave={() => setPointed(undefined)}
-      >
-        {shown.map((copy) => (
-          <div key={copy.created} className="copy" onMouseEnter={() => setPointed(copy)}>
-            <div style={{ height: `${Math.max(4, (copy.size / largest) * 100)}%` }} />
+    <div className="stack tight">
+      <div className="grains" aria-hidden="true">
+        {byAge(copies).map((group) => (
+          <div key={group.title}>
+            <div>
+              {group.copies.map((copy) => (
+                // The button next to it leads to the same list, so Tab skips these.
+                <a
+                  key={copy.created}
+                  className={copy.pinned ? 'grain pinned' : 'grain'}
+                  href={`#restore/${job}`}
+                  tabIndex={-1}
+                  title={`${dayAndTime(new Date(copy.created))}, ${size(copy.size)}${
+                    copy.pinned ? ', kept forever' : ''
+                  }`}
+                />
+              ))}
+            </div>
+            <span className="small">{group.title}</span>
           </div>
         ))}
       </div>
       <p className="muted">
-        {pointed
-          ? `${dayAndTime(new Date(pointed.created))}: ${size(pointed.size)}${
-              pointed.pinned ? ', never deleted' : ''
-            }`
-          : `${summary}${since}`}
+        {count(copies.length, 'copy', 'copies')} to go back to, {size(total(copies))} together
       </p>
     </div>
+  );
+}
+
+const MARKS: Record<'saved' | 'failed', IconName> = { saved: 'check', failed: 'alert' };
+
+/** How the last two weeks went. */
+export function Days({ records }: { records: RunRecord[] }) {
+  const days = lastDays(records, 14);
+  return (
+    <>
+      <div className="days" aria-hidden="true">
+        {days.map(({ date, state, label }) => (
+          <div key={date.getTime()} title={label}>
+            <div className={`day ${state}`}>{state !== 'nothing' && <Icon name={MARKS[state]} />}</div>
+            {date.toLocaleDateString('en-GB', { weekday: 'short' })}
+            <br />
+            {date.getDate()}
+          </div>
+        ))}
+      </div>
+      <p className="muted">{daysInWords(days)}</p>
+    </>
   );
 }
 
@@ -70,19 +96,21 @@ export function DiskSpace({ name, backups, disk }: DiskUse) {
 
 /** What happens to the files, for someone who has not set up anything yet. */
 export function HowItWorks() {
-  const steps = [
-    ['Read', 'Sysel reads a folder on this PC or on your server, every day.'],
-    ['Lock and check', 'It encrypts the copy with your password and reads it back.'],
-    ['Keep', 'It keeps copies of the last days, weeks and months, and deletes the rest.'],
+  const steps: [IconName, string, string][] = [
+    ['folder', 'It reads your files', 'From a folder on this PC or on your server, every day.'],
+    ['lock', 'It locks the copy', 'With your password, so that nobody else can open it.'],
+    ['check', 'It checks the copy', 'By reading it back. What could not be read is listed.'],
+    ['copies', 'It keeps older copies', 'Of the last days, weeks and months, to go back to.'],
   ];
   return (
-    <ol className="steps">
-      {steps.map(([title, text]) => (
-        <li key={title} className="panel">
-          <div className="strong">{title}</div>
-          <div className="muted">{text}</div>
+    <ul className="steps">
+      {steps.map(([icon, title, text]) => (
+        <li key={title}>
+          <Icon name={icon} />
+          <h3>{title}</h3>
+          <p className="muted">{text}</p>
         </li>
       ))}
-    </ol>
+    </ul>
   );
 }

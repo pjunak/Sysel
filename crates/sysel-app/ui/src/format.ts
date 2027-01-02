@@ -6,6 +6,7 @@ import type {
   Drive,
   GoogleDrive,
   Job,
+  OnDrive,
   Retention,
   RunRecord,
   Schedule,
@@ -39,7 +40,8 @@ export function day(date: Date, now = new Date()): string {
   const days = Math.round((midnight(now).getTime() - midnight(date).getTime()) / 86_400_000);
   if (days === 0) return 'Today';
   if (days === 1) return 'Yesterday';
-  const year = date.getFullYear() === now.getFullYear() ? undefined : 'numeric';
+  // In January, everyone knows which December is meant.
+  const year = days < 180 || date.getFullYear() === now.getFullYear() ? undefined : 'numeric';
   return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year });
 }
 
@@ -48,7 +50,7 @@ export function time(date: Date): string {
 }
 
 export function dayAndTime(date: Date, now = new Date()): string {
-  return `${day(date, now)}, ${time(date)}`;
+  return `${day(date, now)} at ${time(date)}`;
 }
 
 /** How long something took, such as `3 min`. */
@@ -104,6 +106,11 @@ export function spaceNeeded(config: Config, records: RunRecord[]): number | unde
 export function rhythm({ every_days, time }: Schedule): string {
   const days = every_days === 1 ? 'every day' : `every ${every_days} days`;
   return `${days} at ${time.slice(0, 5)}`;
+}
+
+/** The first letter as at the start of a sentence. */
+export function capital(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** How many copies are kept, and so for how long. */
@@ -170,6 +177,22 @@ export function lastDays(records: RunRecord[], days: number, now = new Date()): 
   });
 }
 
+/** The same days in a sentence. */
+export function daysInWords(days: Day[], now = new Date()): string {
+  const saved = days.filter((day) => day.state === 'saved').length;
+  const failed = days.filter((day) => day.state === 'failed');
+  if (saved + failed.length === 0) return `Nothing ran in the last ${days.length} days.`;
+  const good = `Backups worked on ${saved} of the last ${days.length} days.`;
+  if (failed.length === 0) return good;
+  const names = failed.map(({ date }) => {
+    const name = day(date, now);
+    return /^\d/.test(name) ? `on ${name}` : name.toLowerCase();
+  });
+  const last = names.pop();
+  const list = names.length > 0 ? `${names.join(', ')} and ${last}` : last;
+  return `${good} A backup failed ${list}.`;
+}
+
 export interface DiskUse {
   name: string;
   /** What the backups of Sysel take. */
@@ -202,6 +225,41 @@ export function driveSpace({ used, total: limit, copies }: Drive): DiskUse {
 /** The space that copies take together. */
 export function total(copies: Pick<Copy, 'size'>[]): number {
   return copies.reduce((sum, copy) => sum + copy.size, 0);
+}
+
+/** A copy of a backup, in its folder, on Google Drive or in both. */
+export interface Kept extends Omit<Copy, 'path'> {
+  path?: string;
+  drive?: OnDrive;
+}
+
+/** The copies in a folder together with those on Google Drive, newest first. */
+export function kept(copies: Copy[], onDrive: OnDrive[]): Kept[] {
+  const all = new Map<string, Kept>(copies.map((copy) => [fileName(copy.path), copy]));
+  for (const drive of onDrive) {
+    const { name, created, size, pinned } = drive;
+    const copy = all.get(name) ?? { created, size, pinned, encrypted: true };
+    all.set(name, { ...copy, pinned: copy.pinned || pinned, drive });
+  }
+  return [...all.values()].sort((a, b) => Date.parse(b.created) - Date.parse(a.created));
+}
+
+/** Copies in groups by age, without the empty ones. */
+export function byAge<T extends { created: string }>(copies: T[], now = new Date()) {
+  const age = ({ created }: T) =>
+    Math.round((midnight(now).getTime() - midnight(new Date(created)).getTime()) / 86_400_000);
+  const between = (from: number, to: number) =>
+    copies.filter((copy) => age(copy) >= from && age(copy) < to);
+  return [
+    { title: 'Last 7 days', copies: between(-Infinity, 8) },
+    { title: 'Weeks before', copies: between(8, 36) },
+    { title: 'Older', copies: between(36, Infinity) },
+  ].filter((group) => group.copies.length > 0);
+}
+
+/** The last part of a path. */
+export function fileName(path: string): string {
+  return path.split(/[\\/]/).at(-1) ?? path;
 }
 
 /** A permanent id for a new backup, made from its name. */

@@ -5,6 +5,7 @@ import { Button, Choice, Code, Field, FolderField, Problem } from '../components
 import { dayAndTime, driveSpace, size } from '../format.ts';
 import { useAction, useApp, useLoad } from '../hooks.ts';
 import { DiskSpace } from './Charts.tsx';
+import type { IconName } from './Icons.tsx';
 
 /** What is on Google Drive, or nothing without an account or while it is not needed. */
 export function useDrive(needed = true) {
@@ -64,9 +65,15 @@ export function DestinationFields(props: {
   const { googlePossible, googleAccount } = useApp().settings;
   const { encrypt, onDrive } = props;
   const drive = encrypt ? props.drive : undefined;
-  const choice = (value: GoogleDrive | undefined, label: string, hint: string) => (
+  const choice = (
+    value: GoogleDrive | undefined,
+    icon: IconName,
+    label: string,
+    hint: string,
+  ) => (
     <Choice
       name="destination"
+      icon={icon}
       label={label}
       hint={hint}
       checked={drive === value}
@@ -78,14 +85,16 @@ export function DestinationFields(props: {
     <>
       {(googlePossible || drive) && (
         <>
-          {choice(undefined, 'A folder', 'Best on another disk. Each backup is one file.')}
+          {choice(undefined, 'disk', 'A folder', 'Best on another disk. Each backup is one file.')}
           {choice(
             'copy',
+            'copies',
             'A folder and Google Drive',
             'The safest choice: one copy near you and one far away.',
           )}
           {choice(
             'only',
+            'cloud',
             'Only Google Drive',
             'Backups stay on this PC just until they are uploaded.',
           )}

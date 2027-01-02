@@ -1,32 +1,36 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { api } from './api.ts';
-import { Button, Logo, Page, Problem } from './components.tsx';
+import { Button, Labelled, Logo, Page, Problem } from './components.tsx';
 import { AppContext, useApp, useLoad, usePage, useStatus } from './hooks.ts';
 import { Backups } from './pages/Backups.tsx';
 import { Edit } from './pages/Edit.tsx';
 import { History } from './pages/History.tsx';
 import { Overview } from './pages/Overview.tsx';
+import { Restore } from './pages/Restore.tsx';
 import { Servers } from './pages/Servers.tsx';
 import { Settings } from './pages/Settings.tsx';
 import { Setup } from './pages/Setup.tsx';
+import { Icon, type IconName } from './parts/Icons.tsx';
 import { LockedPage, UnlockDialog } from './parts/Lock.tsx';
+import { UpdateLink } from './parts/Updates.tsx';
 
 /** Looking at what happens is kept apart from changing it. */
-const GROUPS = [
+const GROUPS: { title: string; pages: { id: string; title: string; icon: IconName }[] }[] = [
   {
     title: 'Monitor',
     pages: [
-      { id: 'overview', title: 'Overview' },
-      { id: 'history', title: 'History' },
+      { id: 'overview', title: 'Overview', icon: 'home' },
+      { id: 'restore', title: 'Get files back', icon: 'restore' },
+      { id: 'history', title: 'History', icon: 'history' },
     ],
   },
   {
     title: 'Set up',
     pages: [
-      { id: 'backups', title: 'Backups' },
-      { id: 'servers', title: 'Servers' },
-      { id: 'settings', title: 'Settings' },
+      { id: 'backups', title: 'Backups', icon: 'backups' },
+      { id: 'servers', title: 'Servers', icon: 'server' },
+      { id: 'settings', title: 'Settings', icon: 'settings' },
     ],
   },
 ];
@@ -38,7 +42,7 @@ const PARENTS: Record<string, string> = { '': 'overview', edit: 'backups', setup
 export function App() {
   const status = useStatus();
   const settings = useLoad(api.settings);
-  const [page = '', id] = usePage().split('/');
+  const [page = '', ...rest] = usePage().split('/');
   const current = PARENTS[page] ?? page;
 
   const reload = settings.reload;
@@ -58,15 +62,16 @@ export function App() {
     await reload();
   };
   const locked = settings.value?.locked ?? false;
+  const [said, say] = useSaid();
 
   let content = null;
   if (settings.error) {
     content = <Broken error={settings.error} retry={reload} />;
   } else if (settings.value && status) {
-    const app = { settings: settings.value, status, reload, unlock };
+    const app = { settings: settings.value, status, reload, unlock, say };
     content = (
       <AppContext value={app}>
-        {locked && SETUP.includes(current) ? <LockedPage /> : <CurrentPage page={page} id={id} />}
+        {locked && SETUP.includes(current) ? <LockedPage /> : <CurrentPage page={page} rest={rest} />}
         {waiting && <UnlockDialog onDone={unlocked} />}
       </AppContext>
     );
@@ -80,41 +85,65 @@ export function App() {
         </div>
         {GROUPS.map((group) => (
           <div key={group.title} className="group" role="group" aria-label={group.title}>
-            <div className="group-title">{group.title}</div>
-            {group.pages.map(({ id, title }) => (
+            {group.pages.map(({ id, title, icon }) => (
               <a key={id} href={`#${id}`} aria-current={id === current ? 'page' : undefined}>
+                <Icon name={icon} />
                 {title}
               </a>
             ))}
           </div>
         ))}
-        {settings.value?.hasSettingsPassword && (
-          <div className="group">
-            {locked ? (
-              <div className="group-title">Settings are locked</div>
+        <div className="group last">
+          <UpdateLink />
+          {settings.value?.hasSettingsPassword &&
+            (locked ? (
+              <Labelled icon="lock" tone="muted">
+                Settings are locked
+              </Labelled>
             ) : (
-              <Button onClick={() => void lock()}>Lock settings</Button>
-            )}
-          </div>
-        )}
+              <Button onClick={() => void lock()}>
+                <Icon name="unlocked" />
+                Lock settings
+              </Button>
+            ))}
+        </div>
       </nav>
       <main className="page">{content}</main>
+      <div className="said" role="status">
+        {said}
+      </div>
     </div>
   );
 }
 
-function CurrentPage({ page, id }: { page: string; id: string | undefined }) {
+/** Words that stay for a moment. */
+function useSaid() {
+  const [said, setSaid] = useState('');
+  const timer = useRef<number>(undefined);
+  const say = (words: string) => {
+    clearTimeout(timer.current);
+    setSaid(words);
+    timer.current = window.setTimeout(() => setSaid(''), 2500);
+  };
+  return [said, say] as const;
+}
+
+/** `rest` is what follows in the address, such as the backup to show. */
+function CurrentPage({ page, rest }: { page: string; rest: string[] }) {
+  const id = rest[0];
   switch (page) {
     case 'backups':
       return <Backups />;
     case 'edit':
       return <Edit key={id} id={id} />;
     case 'history':
-      return <History />;
+      return <History key={rest.join()} shown={rest.join('/')} />;
+    case 'restore':
+      return <Restore id={id} />;
     case 'servers':
       return <Servers />;
     case 'settings':
-      return <Settings />;
+      return <Settings tab={id} />;
     case 'setup':
       return <FirstBackup />;
     default:

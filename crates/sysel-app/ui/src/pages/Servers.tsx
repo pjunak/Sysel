@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import { type Server, api } from '../api.ts';
-import { Button, Page, Problem } from '../components.tsx';
+import { Button, Labelled, Page, Problem } from '../components.tsx';
 import { useAction, useApp } from '../hooks.ts';
 import { Connect } from '../parts/Connect.tsx';
 
@@ -12,7 +12,7 @@ export function Servers() {
   return (
     <Page
       title="Servers"
-      intro={<p className="intro muted">Sysel only reads from them. Nothing is installed there.</p>}
+      intro="Where Sysel fetches files from over SSH. It only reads, and installs nothing there."
       actions={
         !adding && (
           <Button primary onClick={() => setAdding(true)}>
@@ -46,36 +46,44 @@ export function Servers() {
 }
 
 function ServerRow({ server }: { server: Server }) {
-  const { settings, reload } = useApp();
+  const { settings, reload, say } = useApp();
   const [open, setOpen] = useState(false);
   const { error, run } = useAction();
-  const used = settings.config.jobs.some(
+  const users = settings.config.jobs.filter(
     ({ source }) => source.kind === 'server' && source.server === server.id,
   );
   const remove = () =>
     run(async () => {
       await api.removeServer(server.id);
+      say(`${server.address} removed`);
       await reload();
     });
   return (
     <div className="stack">
       <div className="row">
-        <div className="grow">
-          <div className="strong path">{server.address}</div>
-          <div className="muted path">
+        <div className="grow stack tight">
+          <Labelled icon="server">
+            <span className="strong">{server.address}</span>
+          </Labelled>
+          <p className="path">
+            {users.length > 0
+              ? `Used by ${users.map((job) => job.name).join(', ')}.`
+              : 'No backup uses it.'}
+          </p>
+          <p className="muted path">
             {server.key_file === undefined
               ? 'Signs in with an SSH key that this PC uses already.'
               : server.key_file === settings.sshKeyFile
                 ? 'Signs in with a key that only Sysel uses.'
                 : `Signs in with ${server.key_file}.`}
-          </div>
+          </p>
         </div>
         <Button aria-expanded={open} onClick={() => setOpen(!open)}>
-          Test or change the key
+          {open ? 'Close' : 'Test or change'}
         </Button>
-        {!used && <Button onClick={remove}>Remove</Button>}
+        {users.length === 0 && <Button onClick={remove}>Remove</Button>}
       </div>
-      {open && <Connect server={server} onDone={() => undefined} />}
+      {open && <Connect server={server} onDone={() => say('Connected and saved')} />}
       <Problem text={error} />
     </div>
   );

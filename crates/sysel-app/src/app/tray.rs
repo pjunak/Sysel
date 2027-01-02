@@ -59,12 +59,8 @@ impl Tray {
                         Ok(())
                     }
                     "run" => worker.run_all(),
-                    "skip" if locked() => {
+                    "skip" | "pause" if locked() => {
                         window::open(app, "overview");
-                        Ok(())
-                    }
-                    "pause" if locked() => {
-                        window::open(app, "settings");
                         Ok(())
                     }
                     "skip" => worker.skip_today(!status.skipping),
@@ -109,8 +105,11 @@ impl Tray {
         self.title.set_text(menu_text(&status.title))?;
         self.detail
             .set_text(menu_text(&shorten(&status.detail, 80)))?;
-        self.run
-            .set_text(if working { "Stop" } else { "Back up now" })?;
+        self.run.set_text(if working {
+            "Stop"
+        } else {
+            "Back up everything now"
+        })?;
         self.run.set_enabled(status.ready)?;
         self.skip.set_text(if status.skipping {
             "Do not skip today"

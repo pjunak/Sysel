@@ -546,6 +546,7 @@ pub struct Usage {
 /// An archive that is still there.
 #[derive(Serialize)]
 pub struct Kept {
+    path: PathBuf,
     created: Timestamp,
     size: u64,
     pinned: bool,
@@ -566,6 +567,7 @@ pub async fn usage(backend: State<'_, Backend>) -> Answer<Vec<Usage>> {
         let usage = config.jobs.into_iter().map(|job| {
             let found = archive::list(&job.destination, &job.id).map(|found| found.backups);
             let copies = found.unwrap_or_default().into_iter().map(|backup| Kept {
+                path: backup.path,
                 created: backup.created,
                 size: backup.manifest.size,
                 pinned: backup.manifest.pinned,

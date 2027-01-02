@@ -169,6 +169,7 @@ export interface Sizes {
 
 /** An archive that is still there. */
 export interface Copy {
+  path: string;
   created: string;
   size: number;
   pinned: boolean;

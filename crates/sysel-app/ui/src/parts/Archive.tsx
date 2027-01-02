@@ -6,16 +6,16 @@ import {
   Field,
   FolderField,
   FormDialog,
-  LinkButton,
   Notes,
   Problem,
   TaskProgress,
 } from '../components.tsx';
-import { count } from '../format.ts';
+import { count, fileName } from '../format.ts';
 import { useAction, useApp, useLoad } from '../hooks.ts';
 import { PickFromDrive, useDrive } from './Google.tsx';
+import { Icon } from './Icons.tsx';
 
-/** Opens a backup that is not in the history, such as one from a computer that broke. */
+/** Opens a backup that is not in the list, such as one from a computer that broke. */
 export function OtherArchive() {
   const { googlePossible } = useApp().settings;
   const [path, setPath] = useState<string>();
@@ -30,43 +30,51 @@ export function OtherArchive() {
       setOnDrive(false);
     });
   return (
-    <div className="quiet stack">
-      <p>
-        Looking for a backup from another computer?{' '}
-        <LinkButton onClick={choose}>Open a backup file</LinkButton>
-        {googlePossible && (
-          <>
-            {' '}
-            or{' '}
-            <LinkButton
-              onClick={() => {
-                setPath(undefined);
-                setOnDrive(true);
-              }}
-            >
-              look on Google Drive
-            </LinkButton>
-          </>
-        )}
+    <div className="stack wide">
+      <p className="muted">
+        Sysel opens backups of any computer. If one is encrypted, you need the password that was
+        used there.
       </p>
+      <div className="row">
+        <Button onClick={choose}>
+          <Icon name="disk" />
+          Open a backup file
+        </Button>
+        {googlePossible && (
+          <Button
+            onClick={() => {
+              setPath(undefined);
+              setOnDrive(true);
+            }}
+          >
+            <Icon name="cloud" />
+            Look on Google Drive
+          </Button>
+        )}
+      </div>
       <Problem text={error} />
-      {path !== undefined && <Archive key={path} path={path} name={fileName(path)} />}
+      {path !== undefined && (
+        <div className="panel stack">
+          <Archive key={path} path={path} name={fileName(path)} />
+        </div>
+      )}
       {onDrive && (
-        <>
+        <div className="panel stack">
           <PickFromDrive chosen={copy} onChoose={setCopy} />
           {copy && <DriveArchive key={copy.id} copy={copy} name={copy.name} />}
-        </>
+        </div>
       )}
     </div>
   );
 }
 
-function fileName(path: string): string {
-  return path.split(/[\\/]/).at(-1) ?? path;
-}
-
-/** What can be done with a backup on Google Drive. */
-function DriveArchive({ copy, name }: { copy: OnDrive; name: string }) {
+/** What can be done with a backup on Google Drive. `onChange` follows a change to it. */
+export function DriveArchive(props: {
+  copy: OnDrive;
+  name: string;
+  onChange?: () => Promise<void>;
+}) {
+  const { copy, name } = props;
   const { unlock } = useApp();
   const [pinned, setPinned] = useState(copy.pinned);
   const [restoring, setRestoring] = useState(false);
@@ -85,6 +93,7 @@ function DriveArchive({ copy, name }: { copy: OnDrive; name: string }) {
               if (!(await unlock())) return;
               await api.pinOnDrive(copy.id, !pinned);
               setPinned(!pinned);
+              await props.onChange?.();
             })
           }
         />
@@ -132,13 +141,15 @@ function Gone({ path, name }: { path: string; name: string }) {
 function PinButton(props: { pinned: boolean; disabled: boolean; onClick: () => void }) {
   return (
     <Button disabled={props.disabled} onClick={props.onClick}>
-      {props.pinned ? 'Allow deleting this one again' : 'Never delete this one'}
+      <Icon name="pin" />
+      {props.pinned ? 'Stop keeping forever' : 'Keep forever'}
     </Button>
   );
 }
 
-/** What can be done with a finished backup. */
-export function Archive({ path, name }: { path: string; name: string }) {
+/** What can be done with a finished backup. `onChange` follows a change to it. */
+export function Archive(props: { path: string; name: string; onChange?: () => Promise<void> }) {
+  const { path, name } = props;
   const { unlock } = useApp();
   const { value: state, error, reload } = useLoad(() => api.archiveState(path), path);
   const [task, setTask] = useState<'restore' | 'verify'>();
@@ -154,7 +165,7 @@ export function Archive({ path, name }: { path: string; name: string }) {
         <Button primary onClick={() => setTask('restore')}>
           Get files back
         </Button>
-        <Button onClick={() => setTask('verify')}>Check it again</Button>
+        <Button onClick={() => setTask('verify')}>Check for damage</Button>
         <Button onClick={() => action.run(() => api.showInExplorer(path))}>Show in Explorer</Button>
         <PinButton
           pinned={state.pinned}
@@ -164,6 +175,7 @@ export function Archive({ path, name }: { path: string; name: string }) {
               if (!(await unlock())) return;
               await api.setPinned(path, !state.pinned);
               await reload();
+              await props.onChange?.();
             })
           }
         />
@@ -230,7 +242,7 @@ function Restore({
     });
   return (
     <FormDialog
-      title={`Get files back from ${name}`}
+      title={`Get files back: ${name}`}
       busy={busy}
       error={error}
       onStart={() => void start()}
@@ -266,7 +278,7 @@ function Restore({
             {encrypted && (
               <PasswordField
                 required
-                hint="The recovery key itself works here too."
+                hint="The one that you chose for your backups. The recovery key works here too."
                 value={password}
                 onChange={setPassword}
               />
@@ -302,7 +314,7 @@ function Verify({ path, name, encrypted, onClose }: TaskProps & { path: string }
     });
   return (
     <FormDialog
-      title={`Check ${name}`}
+      title={`Check for damage: ${name}`}
       busy={busy}
       error={error}
       onStart={() => void start()}

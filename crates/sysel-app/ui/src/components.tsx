@@ -2,6 +2,7 @@
 
 import {
   type ButtonHTMLAttributes,
+  Fragment,
   type InputHTMLAttributes,
   type ReactNode,
   useEffect,
@@ -22,6 +23,7 @@ import {
 } from './api.ts';
 import { count, size, step as stepText } from './format.ts';
 import { useAction } from './hooks.ts';
+import { Icon, type IconName } from './parts/Icons.tsx';
 
 export function Logo() {
   return <img src={icon} width="32" height="32" alt="" />;
@@ -35,10 +37,10 @@ export function Page(props: {
 }) {
   return (
     <>
-      <div className="row apart">
+      <div className="row apart top">
         <div className="grow">
-          <h1>{props.title}</h1>
-          {props.intro}
+          <h1 className="path">{props.title}</h1>
+          {props.intro && <p className="intro">{props.intro}</p>}
         </div>
         {props.actions && <div className="row">{props.actions}</div>}
       </div>
@@ -74,10 +76,113 @@ export function LinkButton(props: ButtonHTMLAttributes<HTMLButtonElement>) {
 /** An error. Screen readers announce it. */
 export function Problem({ text }: { text: string | undefined }) {
   return text ? (
-    <p className="bad path" role="alert">
-      {text}
-    </p>
+    <div className="warning" role="alert">
+      <Icon name="alert" />
+      <div className="path">{text}</div>
+    </div>
   ) : null;
+}
+
+/** Something to be careful about, which is not an error. */
+export function Warning({ children }: { children: ReactNode }) {
+  return (
+    <div className="warning">
+      <Icon name="alert" />
+      <div>{children}</div>
+    </div>
+  );
+}
+
+/** Words with a picture in front that makes them quicker to find. */
+export function Labelled(props: {
+  icon: IconName;
+  tone?: 'good' | 'bad' | 'muted';
+  children: ReactNode;
+}) {
+  return (
+    <div className={props.tone ? `labelled ${props.tone}` : 'labelled'}>
+      <Icon name={props.icon} />
+      <span className="path">{props.children}</span>
+    </div>
+  );
+}
+
+/** Names and what belongs to them. Those without a value are left out. */
+export function Facts({ facts }: { facts: Record<string, ReactNode> }) {
+  return (
+    <dl className="facts">
+      {Object.entries(facts).map(
+        ([name, value]) =>
+          value && (
+            <Fragment key={name}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </Fragment>
+          ),
+      )}
+    </dl>
+  );
+}
+
+/** Links between the parts of a page. */
+export function Tabs(props: {
+  label: string;
+  tabs: { href: string; title: string }[];
+  current: string;
+}) {
+  return (
+    <nav className="tabs" aria-label={props.label}>
+      {props.tabs.map(({ href, title }) => (
+        <a key={href} href={href} aria-current={href === props.current ? 'page' : undefined}>
+          {title}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+/** A line of a list that opens to show more. */
+export function Entry(props: {
+  icon: IconName;
+  tone?: 'good' | 'bad' | 'muted';
+  title: string;
+  text: ReactNode;
+  end?: ReactNode;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <button type="button" className="entry" aria-expanded={props.open} onClick={props.onToggle}>
+        <span className={props.tone}>
+          <Icon name={props.icon} />
+        </span>
+        <span className="strong">{props.title}</span>
+        <span className="path">{props.text}</span>
+        <span className="muted number">{props.end}</span>
+        <Icon name="more" />
+      </button>
+      {props.open && <div className="opened stack">{props.children}</div>}
+    </div>
+  );
+}
+
+/** Where one is in a guide. */
+export function Steps({ steps, current }: { steps: string[]; current: number }) {
+  return (
+    <ol className="progress" aria-label="Steps">
+      {steps.map((step, index) => (
+        <li
+          key={step}
+          className={index < current ? 'done' : undefined}
+          aria-current={index === current ? 'step' : undefined}
+        >
+          {step}
+        </li>
+      ))}
+    </ol>
+  );
 }
 
 export function Field(props: {
@@ -118,34 +223,69 @@ export function Check(props: {
   );
 }
 
+/** A setting that is on or off and saved at once. */
+export function Switch(props: {
+  label: string;
+  hint?: ReactNode;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="setting">
+      <span>
+        {props.label}
+        {props.hint && (
+          <>
+            <br />
+            <span className="muted">{props.hint}</span>
+          </>
+        )}
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        className="switch"
+        checked={props.checked}
+        onChange={(event) => props.onChange(event.target.checked)}
+      />
+    </label>
+  );
+}
+
 /** Whether a backup is encrypted. The same question wherever one is made or changed. */
 export function EncryptCheck(props: { checked: boolean; onChange: (encrypt: boolean) => void }) {
   return (
     <div className="panel stack">
-      <Check
+      <Switch
         label="Encrypt this backup"
-        hint="Only your password opens it."
+        hint="Only your password opens it. Recommended."
         checked={props.checked}
         onChange={props.onChange}
       />
       {!props.checked && (
-        <p className="bad">
+        <Warning>
           Without encryption, anyone who gets the files can read them, with every password and key
           that is inside.
-        </p>
+        </Warning>
       )}
     </div>
   );
 }
 
-/** Marks a backup that anyone can read. */
-export function NotEncrypted() {
-  return <span className="tag bad">Not encrypted</span>;
+/** Says who can read a backup. */
+export function Encryption({ encrypted }: { encrypted: boolean }) {
+  return (
+    <span className={encrypted ? 'tag' : 'tag bad'}>
+      <Icon name={encrypted ? 'lock' : 'unlocked'} />
+      {encrypted ? 'Encrypted' : 'Not encrypted'}
+    </span>
+  );
 }
 
 /** One of several choices, each with an explanation. */
 export function Choice(props: {
   name: string;
+  icon?: IconName;
   label: string;
   hint: string;
   checked: boolean;
@@ -161,6 +301,7 @@ export function Choice(props: {
         disabled={props.disabled}
         onChange={() => props.onChoose()}
       />
+      {props.icon && <Icon name={props.icon} />}
       <span>
         <span className="strong">{props.label}</span>
         <br />
@@ -239,7 +380,10 @@ export function FolderField(props: {
 /** Paths to leave out, as text. See `lines`. */
 export function ExcludeField(props: { value: string; onChange: (text: string) => void }) {
   return (
-    <Field label="Leave out, one per line" hint="Paths inside the folder, as deep as you like.">
+    <Field
+      label="Leave out (optional)"
+      hint="One path per line, inside the folder. Good for what you could download again."
+    >
       <textarea
         value={props.value}
         placeholder={'cache/images\nold'}
@@ -283,8 +427,8 @@ export function ScheduleFields(props: {
           />
         </Field>
       </div>
-      <Check
-        label="If the PC was off or asleep, run as soon as it is back"
+      <Switch
+        label="Catch up if the PC was off or asleep at that time"
         checked={value.catch_up}
         onChange={(catch_up) => onChange({ ...value, catch_up })}
       />
@@ -312,13 +456,13 @@ export function RetentionFields(props: {
   return (
     <>
       <div className="row">
-        {field('daily', 'Daily backups')}
-        {field('weekly', 'Weekly backups')}
-        {field('monthly', 'Monthly backups')}
+        {field('daily', 'Days')}
+        {field('weekly', 'Weeks')}
+        {field('monthly', 'Months')}
       </div>
       <p className="muted">
-        Older backups are deleted only after a new one has been saved and checked. The newest one
-        and those you marked are never deleted.
+        Sysel keeps one copy for each of them and deletes older ones, but only after a new backup
+        has been saved and checked. The newest copy and those that you keep forever always stay.
       </p>
     </>
   );

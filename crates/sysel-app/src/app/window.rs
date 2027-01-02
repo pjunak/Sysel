@@ -35,7 +35,7 @@ fn try_open(app: &AppHandle, page: &str) -> tauri::Result<()> {
     let url = WebviewUrl::App(format!("index.html#{page}").into());
     let mut window = WebviewWindowBuilder::new(app, LABEL, url)
         .title("Sysel")
-        .inner_size(1000.0, 760.0)
+        .inner_size(1060.0, 800.0)
         .min_inner_size(420.0, 420.0);
     if let Some(folder) = &app.state::<WebviewFolder>().0 {
         window = window.data_directory(folder.clone());

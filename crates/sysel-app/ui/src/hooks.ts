@@ -103,6 +103,8 @@ interface AppState {
    * can be changed. Pages for setting up need not ask, as they are hidden till then.
    */
   unlock: () => Promise<boolean>;
+  /** Confirms something in a few words, such as `Saved`. They go away by themselves. */
+  say: (words: string) => void;
 }
 
 export const AppContext = createContext<AppState | undefined>(undefined);

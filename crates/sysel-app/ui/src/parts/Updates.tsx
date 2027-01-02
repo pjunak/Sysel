@@ -1,8 +1,9 @@
 import { useState } from 'react';
 
 import { type AppSettings, type Updates, api } from '../api.ts';
-import { Button, Check, LinkButton, Problem } from '../components.tsx';
+import { Button, LinkButton, Problem, Switch } from '../components.tsx';
 import { useAction, useLoad } from '../hooks.ts';
+import { Icon } from './Icons.tsx';
 
 /** Shows the version, and installs a newer one. */
 export function UpdateSettings(props: {
@@ -23,14 +24,15 @@ export function UpdateSettings(props: {
   return (
     <>
       <Version updates={updates} onLook={async () => setLatest(await api.lookForUpdate())} />
-      <Check
+      <Switch
         label="Look for updates once a day"
         hint="This asks GitHub, which then sees your internet address."
         checked={props.app.look_for_updates}
         onChange={(look_for_updates) => props.onChange({ look_for_updates })}
       />
-      <Check
-        label="Hold messages about updates while a full-screen game or film is running"
+      <Switch
+        label="No messages about updates during a full-screen game or film"
+        hint="They come when it is closed."
         checked={props.app.updates_wait_for_full_screen}
         onChange={(updates_wait_for_full_screen) =>
           props.onChange({ updates_wait_for_full_screen })
@@ -78,12 +80,13 @@ function Version(props: { updates: Updates; onLook: () => Promise<void> }) {
   );
 }
 
-/** A line about a newer version, if there is one. */
-export function UpdateHint() {
+/** Leads to a newer version, if there is one. */
+export function UpdateLink() {
   const { value } = useLoad(api.updates);
   return value?.found ? (
-    <p className="quiet">
-      Sysel {value.found} is ready. <a href="#settings">Update in the settings</a>
-    </p>
+    <a className="update" href="#settings/updates">
+      <Icon name="update" />
+      Update to {value.found}
+    </a>
   ) : null;
 }

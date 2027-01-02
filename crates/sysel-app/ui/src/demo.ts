@@ -57,8 +57,8 @@ const settings: Settings = {
 
 const asleep: Status = {
   mood: 'asleep',
-  title: 'Asleep until 20:00',
-  detail: 'The last good backup is from yesterday at 20:03.',
+  title: 'Your files are backed up',
+  detail: 'Last backup yesterday at 20:04, next one today at 20:00.',
   percent: null,
   working: null,
   ready: true,
@@ -118,14 +118,16 @@ function history(): RunRecord[] {
 }
 
 /** What is left of a year of backups that grew slowly. */
-function copies(size: number, encrypted: boolean): Copy[] {
+function copies(job: string, size: number, encrypted: boolean): Copy[] {
   const ages = [1, 2, 3, 4, 5, 7, 8, 12, 19, 26, 40, 71, 101, 132, 162, 193, 224, 254, 285];
   return ages.map((days, index) => {
     const created = new Date();
     created.setDate(created.getDate() - days);
     created.setHours(20, 0, 0, 0);
+    const time = created.toISOString();
     return {
-      created: created.toISOString(),
+      path: `E:\\Backups\\${job}_${time.replace(/[-:.]/g, '')}.tar.zst${encrypted ? '.age' : ''}`,
+      created: time,
       size: Math.round(size * (1 - index * 0.03)),
       pinned: index === 11,
       encrypted,
@@ -134,11 +136,11 @@ function copies(size: number, encrypted: boolean): Copy[] {
 }
 
 function drive(): Drive {
-  const own = copies(3_100_000_000, true).slice(0, 12);
-  const other = copies(640_000_000, true).slice(0, 2);
+  const own = copies('server-apps', 3_100_000_000, true).slice(0, 12);
+  const other = copies('old-laptop', 640_000_000, true).slice(0, 2);
   const onDrive = (copy: Copy, job: string, own: boolean) => ({
     id: `${job} ${copy.created}`,
-    name: `${job}.tar.zst.age`,
+    name: copy.path.slice('E:\\Backups\\'.length),
     job,
     created: copy.created,
     size: copy.size,
@@ -180,12 +182,12 @@ const answers: Record<string, (args: any) => unknown> = {
   usage: () => [
     {
       job: 'server-apps',
-      copies: copies(3_100_000_000, true),
+      copies: copies('server-apps', 3_100_000_000, true).slice(1),
       disk: { free: 4_000_000_000_000, total: 5_000_000_000_000 },
     },
     {
       job: 'documents',
-      copies: copies(91_000_000, false),
+      copies: copies('documents', 91_000_000, false),
       disk: { free: 110_000_000_000, total: 1_000_000_000_000 },
     },
   ],

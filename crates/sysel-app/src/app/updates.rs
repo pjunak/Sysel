@@ -202,7 +202,7 @@ impl Updates {
         let shown = system::tell(
             &format!("Sysel {version} is ready"),
             "Install it in the settings when it suits you.",
-            move || window::open(&app, "settings"),
+            move || window::open(&app, "settings/updates"),
         );
         if let Err(error) = shown {
             eprintln!("Warning: {error}");

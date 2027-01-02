@@ -14,7 +14,7 @@ export function LockedPage() {
   return (
     <Page
       title="The settings are locked"
-      intro={<p className="intro muted">Your backups go on as usual.</p>}
+      intro="Your backups go on as usual, and you can still get files back."
     >
       <form
         className="panel stack wide"
@@ -92,7 +92,7 @@ function SettingsPasswordField(props: { value: string; onChange: (password: stri
 
 /** Sets, changes or removes the password. */
 export function LockSettings() {
-  const { settings, reload } = useApp();
+  const { settings, reload, say } = useApp();
   const { hasSettingsPassword, minSettingsPassword: shortest } = settings;
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState(NO_PASSWORD);
@@ -101,6 +101,7 @@ export function LockSettings() {
     run(async () => {
       await api.setSettingsPassword(password);
       await reload();
+      say(password === undefined ? 'Password removed' : 'Password saved');
       close();
     });
   const close = () => {
@@ -118,7 +119,7 @@ export function LockSettings() {
       <p>
         {hasSettingsPassword
           ? 'Changing anything needs the settings password. It is asked for again after you close the window.'
-          : 'Anyone at this PC can change your backups. With a password, they can only look at the overview and the history.'}
+          : 'Anyone at this PC can change your backups. With a password, they can only look and get files back.'}
       </p>
       <p className="muted">
         It is separate from the password of your backups. It does not stop someone who edits the

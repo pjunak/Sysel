@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { Config, Job, RunRecord } from '../src/api.ts';
+import type { Config, Copy, Job, OnDrive, RunRecord } from '../src/api.ts';
 import {
+  byAge,
   day,
+  daysInWords,
   disks,
   driveSpace,
   duration,
+  kept,
   keeps,
   lastDays,
   lines,
@@ -49,6 +52,7 @@ test('days are named the way people do', () => {
   assert.equal(day(new Date(2026, 11, 29, 0, 1), now), 'Yesterday');
   assert.equal(day(new Date(2026, 11, 24), now), '24 Dec');
   assert.equal(day(new Date(2025, 11, 24), now), '24 Dec 2025');
+  assert.equal(day(new Date(2026, 11, 24), new Date(2027, 0, 2)), '24 Dec');
 });
 
 test('a run takes at least a second', () => {
@@ -115,7 +119,7 @@ test('backups on the same disk are added up', () => {
     encrypt: true,
     source: { kind: 'local', folder: 'C:\\a', exclude: [] },
   });
-  const copy = { created: '', size: 5, pinned: false, encrypted: true };
+  const copy = { path: 'a', created: '', size: 5, pinned: false, encrypted: true };
   const disk = { free: 1, total: 100 };
   const usage = [
     { job: 'a', copies: [copy, copy], disk },
@@ -159,4 +163,69 @@ test('the rules of a backup are told in words', () => {
   );
   assert.equal(keeps({ daily: 3, weekly: 0, monthly: 0 }), 'one copy for each of the last 3 days');
   assert.equal(keeps({ daily: 0, weekly: 0, monthly: 0 }), 'only the newest copy');
+});
+
+test('a copy in a folder and on Google Drive is one copy', () => {
+  const copy = (name: string, created: string, pinned = false): Copy => ({
+    path: `E:\\Backups\\${name}`,
+    created,
+    size: 5,
+    pinned,
+    encrypted: true,
+  });
+  const onDrive = (name: string, created: string, pinned = false): OnDrive => ({
+    id: `id of ${name}`,
+    name,
+    job: 'a',
+    created,
+    size: 5,
+    pinned,
+    own: true,
+  });
+  const both = kept(
+    [copy('3.age', '2026-12-30T19:00:00Z'), copy('2.age', '2026-12-29T19:00:00Z')],
+    [
+      onDrive('2.age', '2026-12-29T19:00:00Z', true),
+      onDrive('1.age', '2026-12-28T19:00:00Z'),
+    ],
+  );
+  assert.deepEqual(
+    both.map(({ path, drive, pinned }) => [path, drive?.name, pinned]),
+    [
+      ['E:\\Backups\\3.age', undefined, false],
+      ['E:\\Backups\\2.age', '2.age', true],
+      [undefined, '1.age', false],
+    ],
+  );
+});
+
+test('every copy is in exactly one group by age', () => {
+  const at = (month: number, day: number) => ({
+    created: new Date(2026, month, day, 20).toISOString(),
+  });
+  const groups = byAge([at(11, 30), at(11, 23), at(11, 22), at(10, 1)], now);
+  assert.deepEqual(
+    groups.map(({ title, copies }) => [title, copies.length]),
+    [
+      ['Last 7 days', 2],
+      ['Weeks before', 1],
+      ['Older', 1],
+    ],
+  );
+  assert.deepEqual(byAge([], now), []);
+});
+
+test('the last days are summed up in a sentence', () => {
+  const ran = (day: number, result: 'done' | 'failed') =>
+    run('a', new Date(2026, 11, day, 20), result);
+  const words = (...records: RunRecord[]) => daysInWords(lastDays(records, 7, now), now);
+  assert.equal(words(), 'Nothing ran in the last 7 days.');
+  assert.equal(
+    words(ran(29, 'done'), ran(28, 'done')),
+    'Backups worked on 2 of the last 7 days.',
+  );
+  assert.equal(
+    words(ran(29, 'failed'), ran(28, 'done'), ran(27, 'failed')),
+    'Backups worked on 1 of the last 7 days. A backup failed on 27 Dec and yesterday.',
+  );
 });

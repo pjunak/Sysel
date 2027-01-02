@@ -1,26 +1,40 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
 import { type GoogleDrive, type Job, type Sizes, type Source, api } from '../api.ts';
 import {
   Button,
-  Check,
   Choice,
   EncryptCheck,
   ExcludeField,
+  Facts,
   Field,
   FolderField,
   LinkButton,
   Page,
   Problem,
   SizeTable,
+  SlowInput,
+  Steps,
+  Switch,
 } from '../components.tsx';
-import { keeps, lines, newId, passwordProblem, savedTo, target } from '../format.ts';
+import { capital, keeps, lines, newId, passwordProblem, target } from '../format.ts';
 import { useAction, useApp } from '../hooks.ts';
 import { Connect } from '../parts/Connect.tsx';
 import { DestinationFields } from '../parts/Google.tsx';
 import { NO_PASSWORD, NewPasswordFields, PasswordAdvice } from '../parts/Password.tsx';
+import { From, To } from '../parts/Way.tsx';
 
-type Step = 'what' | 'connect' | 'folders' | 'password' | 'ready';
+type Step = 'what' | 'connect' | 'files' | 'place' | 'password' | 'ready';
+
+/** What each step is called in the line at the top. */
+const STEPS: Record<Step, string> = {
+  what: 'Start',
+  connect: 'Server',
+  files: 'Files',
+  place: 'Place',
+  password: 'Password',
+  ready: 'Time and start',
+};
 
 /** The first start: from nothing to the first backup. */
 export function Setup() {
@@ -56,7 +70,8 @@ export function Setup() {
   const steps: Step[] = [
     'what',
     ...(source.kind === 'server' ? (['connect'] as const) : []),
-    'folders',
+    'files',
+    'place',
     ...(encrypt && needsPassword ? (['password'] as const) : []),
     'ready',
   ];
@@ -65,7 +80,32 @@ export function Setup() {
     scrollTo(0, 0);
   };
   const next = () => move(1);
-  const intro = `Step ${steps.indexOf(step) + 1} of ${steps.length}`;
+  const back = <Button onClick={() => move(-1)}>Back</Button>;
+  const progress = (
+    <Steps steps={steps.map((step) => STEPS[step])} current={steps.indexOf(step)} />
+  );
+  /** A page that goes on with Enter as well. */
+  const form = (title: string, intro: string, ready: boolean, content: ReactNode) => (
+    <form
+      key={step}
+      className="stack wide"
+      onSubmit={(event) => {
+        event.preventDefault();
+        next();
+      }}
+    >
+      {progress}
+      <Page title={title} intro={intro}>
+        {content}
+        <div className="row apart">
+          {back}
+          <Button primary type="submit" disabled={!ready}>
+            Next
+          </Button>
+        </div>
+      </Page>
+    </form>
+  );
 
   const finish = () =>
     run(async () => {
@@ -85,212 +125,196 @@ export function Setup() {
       await reload();
     });
 
-  const back = <Button onClick={() => move(-1)}>Back</Button>;
-
   switch (step) {
     case 'what':
       return (
-        <Page title="What do you want to back up?" intro={<Intro text={intro} />}>
-          <p className="muted">You can add more later.</p>
-          <Choice
-            name="source"
-            label="This PC"
-            hint="Copy a folder to another disk or a synced folder."
-            checked={source.kind === 'local'}
-            onChoose={() => setSource({ kind: 'local', folder: '', exclude: [] })}
-          />
-          <Choice
-            name="source"
-            label="A server"
-            hint="Fetch a folder from a Linux machine that you reach over SSH."
-            checked={source.kind === 'server'}
-            onChoose={() =>
-              setSource({
-                kind: 'server',
-                server: config.servers[0]?.id ?? '',
-                folder: '',
-                exclude: [],
-                sqlite_snapshots: true,
-              })
-            }
-          />
-          <EncryptCheck checked={encrypt} onChange={setEncrypt} />
-          <div className="row apart">
-            <LinkButton
-              onClick={() =>
-                run(async () => {
-                  if (await api.importSettings()) await reload();
-                })
-              }
-            >
-              Set up from a saved settings file instead
-            </LinkButton>
-            <Button primary onClick={next}>
-              Next
-            </Button>
-          </div>
-          <Problem text={error} />
-        </Page>
+        <div className="stack wide">
+          {progress}
+          <Page
+            title="Where are the files?"
+            intro="Start with what would hurt most to lose. You can add more backups later."
+          >
+            <div className="stack">
+              <Choice
+                name="source"
+                icon="pc"
+                label="On this PC"
+                hint="Copies a folder to another disk, a synced folder or Google Drive."
+                checked={source.kind === 'local'}
+                onChoose={() => setSource({ kind: 'local', folder: '', exclude: [] })}
+              />
+              <Choice
+                name="source"
+                icon="server"
+                label="On a server"
+                hint="Fetches a folder from a Linux machine that you reach over SSH."
+                checked={source.kind === 'server'}
+                onChoose={() =>
+                  setSource({
+                    kind: 'server',
+                    server: config.servers[0]?.id ?? '',
+                    folder: '',
+                    exclude: [],
+                    sqlite_snapshots: true,
+                  })
+                }
+              />
+            </div>
+            <EncryptCheck checked={encrypt} onChange={setEncrypt} />
+            <div className="row apart">
+              <LinkButton
+                onClick={() =>
+                  run(async () => {
+                    if (await api.importSettings()) await reload();
+                  })
+                }
+              >
+                Use a saved settings file instead
+              </LinkButton>
+              <Button primary onClick={next}>
+                Next
+              </Button>
+            </div>
+            <Problem text={error} />
+          </Page>
+        </div>
       );
 
     case 'connect':
       return (
-        <Page title="Connect to your server" intro={<Intro text={intro} />}>
-          <p className="muted">Sysel only reads from it. Nothing is installed there.</p>
-          <Connect
-            server={
-              source.kind === 'server'
-                ? config.servers.find((server) => server.id === source.server)
-                : undefined
-            }
-            onDone={(server) => {
-              if (source.kind === 'server') setSource({ ...source, server: server.id });
-              next();
-            }}
-          />
-          <div>{back}</div>
-        </Page>
+        <div className="stack wide">
+          {progress}
+          <Page
+            title="Connect to your server"
+            intro="Sysel only reads from it. Nothing is installed there."
+          >
+            <Connect
+              server={
+                source.kind === 'server'
+                  ? config.servers.find((server) => server.id === source.server)
+                  : undefined
+              }
+              onDone={(server) => {
+                if (source.kind === 'server') setSource({ ...source, server: server.id });
+                next();
+              }}
+            />
+            <div>{back}</div>
+          </Page>
+        </div>
       );
 
-    case 'folders':
-      return (
-        <form
-          className="stack wide"
-          onSubmit={(event) => {
-            event.preventDefault();
-            next();
-          }}
-        >
-          <Page title="Choose a folder and a time" intro={<Intro text={intro} />}>
-            {source.kind === 'local' ? (
-              <FolderField
-                label="Folder to back up"
-                value={source.folder}
-                placeholder="C:\Users\me\Documents"
-                onChange={(folder) => setSource({ ...source, folder, exclude: [] })}
-              />
-            ) : (
-              <Field label="Folder on the server">
-                <input
-                  type="text"
-                  value={source.folder}
-                  placeholder="/opt/stacks"
-                  spellCheck={false}
-                  onChange={(event) =>
-                    setSource({ ...source, folder: event.target.value, exclude: [] })
-                  }
-                />
-              </Field>
-            )}
-            <Folders key={source.folder} source={source} onChange={setSource} />
-            <ExcludeField value={more} onChange={setMore} />
-            <DestinationFields
-              encrypt={encrypt}
-              drive={drive}
-              folder={folder}
-              onDrive={setDrive}
-              onFolder={setFolder}
+    case 'files':
+      return form(
+        'Which folder?',
+        'Everything inside is backed up, unless you leave it out here.',
+        job.source.folder !== '',
+        <>
+          {source.kind === 'local' ? (
+            <FolderField
+              label="Folder to back up"
+              value={source.folder}
+              placeholder="C:\Users\me\Documents"
+              onChange={(folder) => setSource({ ...source, folder, exclude: [] })}
             />
-            <div className="row bottom">
+          ) : (
+            <Field label="Folder on the server">
+              <input
+                type="text"
+                value={source.folder}
+                placeholder="/opt/stacks"
+                spellCheck={false}
+                onChange={(event) =>
+                  setSource({ ...source, folder: event.target.value, exclude: [] })
+                }
+              />
+            </Field>
+          )}
+          <Folders key={source.folder} source={source} onChange={setSource} />
+          <ExcludeField value={more} onChange={setMore} />
+        </>,
+      );
+
+    case 'place':
+      return form(
+        'Where should the copies go?',
+        'Not on the same disk as the files, or both could be lost at once.',
+        job.destination !== '' &&
+          (job.google_drive === undefined || settings.googleAccount !== null),
+        <DestinationFields
+          encrypt={encrypt}
+          drive={drive}
+          folder={folder}
+          onDrive={setDrive}
+          onFolder={setFolder}
+        />,
+      );
+
+    case 'password':
+      return form(
+        'Choose a password',
+        'It opens your encrypted backups, and nothing else does.',
+        passwordProblem(password.password, password.repeated, settings.minPassword) === undefined,
+        <>
+          <PasswordAdvice />
+          <NewPasswordFields value={password} onChange={setPassword} />
+        </>,
+      );
+
+    case 'ready':
+      return (
+        <div className="stack wide">
+          {progress}
+          <Page title="Almost done" intro="Look it over. You can change all of this later.">
+            <div className="row top">
               <div className="grow">
-                <Field label="Name (optional)">
+                <Field label="Name of this backup">
                   <input
                     type="text"
                     value={name}
-                    placeholder="Documents"
+                    placeholder={title}
                     onChange={(event) => setName(event.target.value)}
                   />
                 </Field>
               </div>
               <Field label="Every day at" short>
-                <input
-                  type="time"
-                  required
-                  value={time}
-                  onChange={(event) => setTime(event.target.value)}
-                />
+                <SlowInput type="time" required value={time} onDone={setTime} />
               </Field>
             </div>
+            <div className="panel">
+              <Facts
+                facts={{
+                  From: <From job={job} />,
+                  To: (
+                    <div className="row">
+                      <To job={job} />
+                    </div>
+                  ),
+                  'Left out': exclude.length > 0 && exclude.join(', '),
+                  Keeps: capital(keeps(config.retention)),
+                  Protection: encrypt
+                    ? 'Encrypted with your password'
+                    : 'None, anyone who gets the files can read them',
+                }}
+              />
+            </div>
+            <Switch
+              label="Start with Windows"
+              hint="Sysel waits in the tray. Without this, backups run only while you have it open."
+              checked={autostart}
+              onChange={setAutostart}
+            />
+            <Problem text={error} />
             <div className="row apart">
               {back}
-              <Button
-                primary
-                type="submit"
-                disabled={
-                  job.source.folder === '' ||
-                  job.destination === '' ||
-                  (job.google_drive !== undefined && settings.googleAccount === null)
-                }
-              >
-                Next
+              <Button primary disabled={busy} onClick={finish}>
+                {busy ? 'Saving…' : 'Make the first backup'}
               </Button>
             </div>
           </Page>
-        </form>
-      );
-
-    case 'password':
-      return (
-        <form
-          className="stack wide"
-          onSubmit={(event) => {
-            event.preventDefault();
-            next();
-          }}
-        >
-          <Page title="Choose a password" intro={<Intro text={intro} />}>
-            <p className="muted">It opens your encrypted backups, and nothing else does.</p>
-            <PasswordAdvice />
-            <NewPasswordFields value={password} onChange={setPassword} />
-            <div className="row apart">
-              {back}
-              <Button
-                primary
-                type="submit"
-                disabled={
-                  passwordProblem(password.password, password.repeated, settings.minPassword) !==
-                  undefined
-                }
-              >
-                Next
-              </Button>
-            </div>
-          </Page>
-        </form>
-      );
-
-    case 'ready':
-      return (
-        <Page title="Ready" intro={<Intro text={intro} />}>
-          <div className="panel stack">
-            <p className="path">
-              Every day at {time}, Sysel saves <strong>{source.folder}</strong> to{' '}
-              <strong>{savedTo(job)}</strong>
-              {encrypt ? ', encrypted.' : ', without encryption.'}
-            </p>
-            {exclude.length > 0 && <p className="path">Left out: {exclude.join(', ')}</p>}
-            <p>It keeps {keeps(config.retention)}. You can change all of this later.</p>
-          </div>
-          <Check
-            label="Start with Windows, in the tray"
-            hint="Without this, backups run only while you have Sysel open."
-            checked={autostart}
-            onChange={setAutostart}
-          />
-          <Problem text={error} />
-          <div className="row apart">
-            {back}
-            <Button primary disabled={busy} onClick={finish}>
-              {busy ? 'Saving…' : 'Make the first backup'}
-            </Button>
-          </div>
-        </Page>
+        </div>
       );
   }
-}
-
-function Intro({ text }: { text: string }) {
-  return <p className="intro muted">{text}</p>;
 }
 
 /** Shows what is in the folder and lets the user leave parts of it out. */
@@ -316,7 +340,7 @@ function Folders(props: { source: Source; onChange: (source: Source) => void }) 
             run(async () => setSizes(await api.measure({ ...source, exclude: [] })))
           }
         >
-          {busy ? 'Adding up the sizes…' : 'Show what is in it'}
+          {busy ? 'Adding up the sizes…' : 'Show what is in it, and how large'}
         </Button>
       </div>
       <Problem text={error} />
